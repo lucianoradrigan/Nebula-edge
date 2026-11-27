@@ -1,0 +1,257 @@
+#!/bin/bash
+# Batería oficial v2 (bitácora §9.2). Corre en la Pi, desde ~/Nebula-edge/bench.
+#
+# Uso: bateria_runner.sh DIRECTORIO BLOQUE [REP]
+#   BLOQUE: humo | apmax | E1 | E2 | E2ble | E3 | E5 | E5b | E6 | E7 | E10
+#   REP:    número de repetición (solo para el nombre de las corridas; default 1)
+# Ejemplo: setsid nohup ./bateria_runner.sh ~/bench-logs/bateria/E1/rep1 E1 1 > /dev/null 2>&1 &
+#
+# Deja en DIRECTORIO:
+#   runner.log    una línea por evento: "epoch INICIO nombre proto=.. sleep=.. window=.. interval=.. n=.. regimen_min=..",
+#                 las líneas de cfg_set (una por placa) y "epoch FIN nombre"
+#   ap.log        estado del AP cada 2 s (ap_sampler.sh): RSSI, retransmisiones, estaciones
+#   salud.log     una línea por minuto: temperatura, throttling, carga, estaciones, errores, contenedores
+#   serie_*.log   log serie de las placas por USB a la Pi
+#   pg_*.csv      pg_stat_statements al final de cada corrida
+#   export/       data_1, data_2, log y log del servidor del bloque entero (export.sh)
+#   done          al terminar
+#
+# Protocolos: 0 MQTT, 1 UDP, 2 TCP, 3 BLE. "ds" = con deep sleep (B30, ventana 10),
+# "cont" = sin deep sleep. Tasa base: 1 paquete/s por flujo.
+D=$1; BLOQUE=$2; REP=${3:-1}
+[ -n "$D" ] && [ -n "$BLOQUE" ] || { sed -n 2,22p "$0"; exit 1; }
+HERE=$(cd "$(dirname "$0")" && pwd)
+source "$HERE/placas.conf"
+PY=~/bench/venv/bin/python
+RB=~/Nebula-edge/raspberry
+M=3     # minutos de margen tras un cambio de protocolo, antes del régimen
+export PYTHONIOENCODING=utf-8
+mkdir -p "$D"
+T0=$(date +%s)
+
+# ------------------------------------------------------------------ básicas
+log() { echo "$(date +%s) $*" >> "$D/runner.log"; }
+cfg() {        # PROTO SLEEP WINDOW INTERVAL MAC...
+  $PY "$HERE/cfg_set.py" "$@" >> "$D/runner.log" 2>&1
+}
+psql_q() { (cd $RB && docker compose exec -T db psql -U nebulaedge -d nebulaedge -At -c "$1"); }
+pg_reset() { psql_q "SELECT pg_stat_statements_reset()" > /dev/null; }
+pg_guardar() { # NOMBRE
+  psql_q "COPY (SELECT calls, round(mean_exec_time::numeric,3), round(max_exec_time::numeric,3),
+          round(stddev_exec_time::numeric,3), left(regexp_replace(query,'\s+',' ','g'),100)
+          FROM pg_stat_statements ORDER BY calls DESC LIMIT 10) TO STDOUT WITH CSV" > "$D/pg_$1.csv"
+}
+primeras() {   # N LISTA... -> las primeras N
+  local n=$1; shift; echo "$@" | tr ' ' '\n' | grep -v '^$' | head -n "$n" | tr '\n' ' '
+}
+resto() {      # N LISTA... -> todas menos las primeras N
+  local n=$1; shift; echo "$@" | tr ' ' '\n' | grep -v '^$' | tail -n +"$((n + 1))" | tr '\n' ' '
+}
+cuantas() { echo "$@" | wc -w | tr -d ' '; }
+# Orden en que se mantienen activas al bajar N: primero las IM-V2, después las
+# genéricas. Así N <= 6 son siempre IM-V2 con sensores.
+ORDEN="$IMV2 $GENERICAS"
+NTOT=$(cuantas $ORDEN)
+
+# Una corrida: config a las placas activas, margen y régimen.
+run() {        # NOMBRE PROTO SLEEP WINDOW INTERVAL MINUTOS MAC...
+  local name=$1 proto=$2 sl=$3 win=$4 iv=$5 min=$6; shift 6
+  log "INICIO $name proto=$proto sleep=$sl window=$win interval=$iv n=$(cuantas "$@") regimen_min=$min"
+  cfg "$proto" "$sl" "$win" "$iv" "$@"
+  sleep $(( M * 60 ))
+  pg_reset; log "REGIMEN $name"
+  sleep $(( min * 60 ))
+  pg_guardar "$name"
+  log "FIN $name"
+}
+# Deja placas durmiendo SEGUNDOS, para que no participen: es como apagarlas
+# sin desenchufarlas. Al despertar toman la config que haya en la base.
+estacionar() { # SEGUNDOS MAC...
+  local s=$1; shift
+  [ $# -gt 0 ] || return
+  log "ESTACIONA $s s: $*"
+  cfg 1 "$s" 2 1 "$@"
+}
+
+# ----------------------------------------------------------- instrumentación
+loggers_on() { # SEGUNDOS
+  for p in $NEAR_PORTS; do
+    n=$(echo "$p" | grep -oE "[0-9A-F]{2}:[0-9A-F]{2}-if00" | cut -c1-5 | tr -d :)
+    setsid python3 "$HERE/serial_log_quiet.py" "$p" "$D/serie_$n.log" "$1" > /dev/null 2>&1 < /dev/null &
+  done
+}
+loggers_off() { pkill -f "^python3 $HERE/serial_log_quiet.py"; sleep 1; }
+sampler_on() { setsid "$HERE/ap_sampler.sh" "$D/ap.log" 200000 "$D/done" > /dev/null 2>&1 < /dev/null & }
+salud() {      # una línea por minuto hasta que exista done
+  while [ ! -f "$D/done" ]; do
+    s=$(docker stats --no-stream --format "{{.Name}}={{.CPUPerc}},{{.MemUsage}}" 2>/dev/null | tr '\n' ' ')
+    t=$(vcgencmd measure_temp | cut -d= -f2); th=$(vcgencmd get_throttled | cut -d= -f2)
+    st=$(/usr/sbin/iw dev wlan0 station dump 2>/dev/null | grep -c ^Station)
+    er=$(docker logs --since 60s nebulaedge_server 2>&1 | grep -ciE "error|falló|excepci|traceback")
+    fm=$(psql_q "SELECT count(*) FROM nebulaedge_schema.data_1 WHERE time_server > now() AT TIME ZONE 'UTC' - interval '1 min'")
+    echo "$(date +%s) temp=$t throttled=$th load=$(cut -d' ' -f1 /proc/loadavg) estaciones=$st errores_log=$er data_1_min=$fm $s" >> "$D/salud.log"
+    sleep 60
+  done
+}
+cuantas_mandan() {
+  n=$(psql_q "SELECT count(DISTINCT id_device) FROM nebulaedge_schema.data_1 WHERE time_server > now() AT TIME ZONE 'UTC' - interval '2 min'")
+  log "MANDAN $n de $NTOT"
+}
+
+# ------------------------------------------------------------------ eventos
+reiniciar() { (cd $RB && docker compose restart "$1" > /dev/null 2>&1); }
+reset_cercanas() {
+  loggers_off
+  source ~/esp/esp-idf/export.sh > /dev/null 2>&1
+  for p in $NEAR_PORTS; do python -m esptool --chip esp32s3 -p "$p" --after hard_reset read_mac > /dev/null 2>&1; done
+  loggers_on 30000
+}
+ap_caido() {   # SEGUNDOS: baja el AP y lo vuelve a subir
+  sudo -n nmcli con down nebulaedge_ap_int > /dev/null 2>&1
+  sleep "$1"
+  sudo -n nmcli con up nebulaedge_ap_int > /dev/null 2>&1
+}
+evento() {     # NOMBRE PROTO MINUTO_DEL_EVENTO MINUTOS_TOTALES COMANDO
+  local name=$1 proto=$2 at=$3 tot=$4 cmd=$5
+  log "INICIO $name proto=$proto sleep=0 window=20 interval=1 n=$NTOT regimen_min=$tot"
+  cfg "$proto" 0 20 1 $ORDEN
+  sleep $(( (M + at) * 60 ))
+  log "EVENTO $name"; eval "$cmd"; log "EVENTO_FIN $name"
+  sleep $(( (tot - at) * 60 ))
+  log "FIN $name"
+}
+
+# ------------------------------------------------------------------- bloques
+bloque_humo() {    # 10 min por pieza, con las 2 placas cercanas
+  local dos; dos=$(primeras 2 $ORDEN)
+  estacionar $(( 70 * 60 )) $(resto 2 $ORDEN)
+  run humo_udp_cont 1 0 20 1 10 $dos
+  run humo_tcp_ds 2 30 10 1 10 $dos
+  run humo_mqtt_cont 0 0 20 1 10 $dos
+  run humo_ble_ds 3 30 10 1 10 $dos
+  run humo_udp_rafaga 1 0 20 0 5 $dos
+}
+bloque_apmax() {   # tope de estaciones del AP: todas en UDP, 20 min, se mira ap.log
+  log "INICIO apmax proto=1 sleep=0 window=20 interval=1 n=$NTOT regimen_min=20"
+  cfg 1 0 20 1 $ORDEN
+  for i in $(seq 1 20); do sleep 60; cuantas_mandan; done
+  log "FIN apmax"
+}
+bloque_E1() {      # 6 IM-V2 · 4 protocolos × ds/cont · 30 min
+  estacionar $(( 8 * (M + 30) * 60 + 600 )) $GENERICAS
+  for p in "1 udp" "2 tcp" "0 mqtt" "3 ble"; do
+    set -- $p
+    run "E1_${2}_ds_r$REP"   "$1" 30 10 1 30 $IMV2
+    run "E1_${2}_cont_r$REP" "$1" 0 20 1 30 $IMV2
+  done
+}
+barrido_n() {      # PREFIJO PROTO SLEEP WINDOW: N de NTOT hacia abajo, 15 min por escalón
+  local pre=$1 proto=$2 sl=$3 win=$4 pasos="" n
+  for n in 16 14 12 10 8 6 4 2 1; do [ "$n" -le "$NTOT" ] && pasos="$pasos $n"; done
+  [ "$(echo $pasos | cut -d' ' -f1)" = "$NTOT" ] || pasos="$NTOT $pasos"
+  local total=$(cuantas $pasos) k=0 prev=$NTOT
+  run "${pre}_n${NTOT}_r$REP" "$proto" "$sl" "$win" 1 15 $ORDEN
+  for n in $pasos; do
+    k=$((k + 1)); [ "$n" = "$NTOT" ] && continue
+    # Las que salen duermen hasta que termine el barrido (más 2 min).
+    local quedan=$(( (total - k + 1) * 16 * 60 + 120 ))
+    estacionar "$quedan" $(echo $(resto "$n" $ORDEN) | tr ' ' '\n' | head -n $((prev - n)) | tr '\n' ' ')
+    log "INICIO ${pre}_n${n}_r$REP proto=$proto sleep=$sl window=$win interval=1 n=$n regimen_min=15"
+    sleep 60; pg_reset; log "REGIMEN ${pre}_n${n}_r$REP"
+    sleep $(( 15 * 60 )); pg_guardar "${pre}_n${n}_r$REP"; log "FIN ${pre}_n${n}_r$REP"
+    prev=$n
+  done
+}
+bloque_E2() {      # escalabilidad WiFi: UDP, TCP y MQTT sin deep sleep
+  barrido_n E2_udp 1 0 20
+  sleep 180; barrido_n E2_tcp 2 0 20
+  sleep 180; barrido_n E2_mqtt 0 0 20
+}
+bloque_E2ble() {   # escalabilidad BLE: sin y con deep sleep
+  barrido_n E2_ble_cont 3 0 20
+  sleep 180; barrido_n E2_ble_ds 3 30 10
+}
+bloque_E3() {      # techo de tasa: sin espera, N = 1, 6 y todas
+  for p in "1 udp" "2 tcp" "0 mqtt" "3 ble"; do
+    set -- $p
+    for n in 1 6 $NTOT; do
+      [ "$n" -le "$NTOT" ] || continue
+      estacionar $(( (M + 10) * 60 + 120 )) $(resto "$n" $ORDEN)
+      run "E3_${2}_n${n}_r$REP" "$1" 0 20 0 10 $(primeras "$n" $ORDEN)
+    done
+  done
+}
+bloque_E5() {      # reconfiguración: recorre los 12 pares ordenados de UDP/TCP/MQTT/BLE
+  # Circuito que pasa una vez por cada par ordenado (de Bruijn sobre K4):
+  # UDP TCP MQTT BLE UDP MQTT TCP BLE TCP UDP BLE MQTT UDP
+  local seq="1 2 0 3 1 0 2 3 2 1 3 0 1" i=0 p
+  for p in $seq; do
+    i=$((i + 1))
+    log "INICIO E5_paso${i}_r$REP proto=$p sleep=0 window=20 interval=1 n=$NTOT regimen_min=0"
+    cfg "$p" 0 20 1 $ORDEN
+    sleep 180
+    log "FIN E5_paso${i}_r$REP"
+  done
+}
+bloque_E5b() {     # empuje proactivo (15 s sin paquetes): intervalo de 20 s, 6 cambios
+  run "E5b_base_r$REP" 1 0 20 20 3 $IMV2
+  for i in 1 2 3 4 5 6; do
+    sleep $(( 37 + i * 7 ))      # desfasado respecto del intervalo de 20 s
+    log "CAMBIO E5b_$i"
+    cfg 1 0 $(( 20 + i )) 20 $IMV2
+  done
+  sleep 120
+  log "FIN E5b_r$REP"
+}
+bloque_E6() {      # deep sleep: sleep {10,30,120} × ventana {2,10} × UDP/MQTT, ≥ 8 ciclos
+  local s w p min
+  for p in "1 udp" "0 mqtt"; do
+    set -- $p; local proto=$1 nom=$2
+    for s in 10 30 120; do
+      for w in 2 10; do
+        min=$(( (8 * (s + w + 10) + 59) / 60 ))
+        run "E6_${nom}_s${s}_w${w}_r$REP" "$proto" "$s" "$w" 1 "$min" $IMV2
+      done
+    done
+  done
+}
+bloque_E7() {      # fallas, sin deep sleep, todas las placas
+  evento "E7_server_udp_r$REP"  1 5 10 "reiniciar server"
+  evento "E7_server_tcp_r$REP"  2 5 10 "reiniciar server"
+  evento "E7_server_mqtt_r$REP" 0 5 10 "reiniciar server"
+  evento "E7_server_ble_r$REP"  3 5 10 "reiniciar server"
+  evento "E7_broker_mqtt_r$REP" 0 5 10 "reiniciar mqtt"
+  evento "E7_db_udp_r$REP"      1 5 10 "reiniciar db"
+  evento "E7_reset_udp_r$REP"   1 5 10 "reset_cercanas"
+  evento "E7_ap30_udp_r$REP"    1 5 12 "ap_caido 30"
+  evento "E7_ap120_udp_r$REP"   1 5 15 "ap_caido 120"
+}
+bloque_E10() {     # 24 h sin cambios: mezcla fija de protocolos
+  log "INICIO E10_r$REP proto=mix sleep=0 window=20 interval=1 n=$NTOT regimen_min=1440"
+  local i=0 m
+  for m in $ORDEN; do
+    i=$((i + 1))
+    case $((i % 6)) in
+      1|2) cfg 1 0 20 1 "$m" ;;   # UDP
+      3|4) cfg 2 0 20 1 "$m" ;;   # TCP
+      5)   cfg 0 0 20 1 "$m" ;;   # MQTT
+      0)   cfg 3 0 20 1 "$m" ;;   # BLE
+    esac
+  done
+  for h in $(seq 1 24); do sleep 3600; cuantas_mandan; done
+  log "FIN E10_r$REP"
+}
+
+# --------------------------------------------------------------------- main
+type "bloque_$BLOQUE" > /dev/null 2>&1 || { echo "bloque desconocido: $BLOQUE"; exit 1; }
+log "BLOQUE $BLOQUE rep=$REP placas=$NTOT ($ORDEN)"
+salud &
+sampler_on
+loggers_on 200000
+"bloque_$BLOQUE"
+# Al terminar: todas en UDP sin deep sleep, el estado de reposo del banco.
+cfg 1 0 20 1 $ORDEN
+loggers_off
+log "TERMINADO"
+"$HERE/export.sh" "$T0" "$(date +%s)" "$D/export" >> "$D/runner.log" 2>&1
+touch "$D/done"
