@@ -23,6 +23,7 @@ UTILIDAD PRINCIPAL
 """
 from __future__ import annotations
 import hashlib
+import os
 import socket
 
 from codec import DataCodec
@@ -49,14 +50,39 @@ def tcp_framed(payload: bytes) -> bytes:
     return len(payload).to_bytes(2, "big") + payload
 
 
-def free_port(kind: int = socket.SOCK_DGRAM) -> int:
-    """Pide al SO un puerto libre y lo devuelve.
+# Puertos para los tests, por debajo del rango efímero de macOS (49152-65535) y
+# de Linux (32768-60999). El arranque depende del pid para que dos corridas en
+# paralelo no recorran la misma secuencia.
+_TEST_PORT_FIRST, _TEST_PORT_LAST = 20000, 31999
+_next_test_port = _TEST_PORT_FIRST + (os.getpid() * 37) % (_TEST_PORT_LAST - _TEST_PORT_FIRST)
 
-    Evita que dos tests (o dos corridas seguidas) choquen en un puerto fijo.
+
+def free_port(kind: int = socket.SOCK_DGRAM) -> int:
+    """Devuelve un puerto libre fuera del rango efímero.
+
+    POR QUÉ NO bind(0)
+        Antes se pedía un puerto efímero al SO y se soltaba. Entre que se
+        soltaba y la sesión hacía su bind, el kernel podía entregárselo a otro
+        socket efímero: el del "device" del test al hacer su primer sendto, o el
+        de otro proceso. La sesión fallaba con «Address already in use»,
+        reintentaba ~2,6 s después y el test, que espera 2,5 s, fallaba (1 de 20
+        corridas en el Mac, 26-11). Fuera del rango efímero el kernel nunca
+        asigna ese puerto por su cuenta.
+
+    Se prueba en 0.0.0.0, que es donde escucha la sesión.
     """
-    with socket.socket(socket.AF_INET, kind) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
+    global _next_test_port
+    span = _TEST_PORT_LAST - _TEST_PORT_FIRST + 1
+    for _ in range(span):
+        port = _next_test_port
+        _next_test_port = _TEST_PORT_FIRST + (port - _TEST_PORT_FIRST + 1) % span
+        with socket.socket(socket.AF_INET, kind) as probe:
+            try:
+                probe.bind(("0.0.0.0", port))
+            except OSError:
+                continue
+            return port
+    raise RuntimeError("no quedan puertos libres para los tests")
 
 
 def make_config(version: int, *, udp_port: int = 0, tcp_port: int = 0,
