@@ -1997,27 +1997,31 @@ const ProtobufCMessageDescriptor infer_result__descriptor =
   (ProtobufCMessageInit) infer_result__init,
   NULL,NULL,NULL    /* reserved[123] */
 };
-static const ProtobufCEnumValue packet_type__enum_values_by_number[7] =
+static const ProtobufCEnumValue packet_type__enum_values_by_number[9] =
 {
   { "PACKET_TYPE_NONE", "PACKET_TYPE__PACKET_TYPE_NONE", 0 },
   { "PACKET_TYPE_DATA_1", "PACKET_TYPE__PACKET_TYPE_DATA_1", 1 },
   { "PACKET_TYPE_DATA_2", "PACKET_TYPE__PACKET_TYPE_DATA_2", 2 },
+  { "PACKET_TYPE_CONFIG_ACK", "PACKET_TYPE__PACKET_TYPE_CONFIG_ACK", 3 },
   { "PACKET_TYPE_DEEP_SLEEP", "PACKET_TYPE__PACKET_TYPE_DEEP_SLEEP", 4 },
   { "PACKET_TYPE_MODEL_STATUS", "PACKET_TYPE__PACKET_TYPE_MODEL_STATUS", 5 },
   { "PACKET_TYPE_MODEL_CHUNK_REQUEST", "PACKET_TYPE__PACKET_TYPE_MODEL_CHUNK_REQUEST", 6 },
   { "PACKET_TYPE_INFER_RESULT", "PACKET_TYPE__PACKET_TYPE_INFER_RESULT", 7 },
+  { "PACKET_TYPE_CONFIG", "PACKET_TYPE__PACKET_TYPE_CONFIG", 8 },
 };
 static const ProtobufCIntRange packet_type__value_ranges[] = {
-{0, 0},{4, 3},{0, 7}
+{0, 0},{0, 9}
 };
-static const ProtobufCEnumValueIndex packet_type__enum_values_by_name[7] =
+static const ProtobufCEnumValueIndex packet_type__enum_values_by_name[9] =
 {
+  { "PACKET_TYPE_CONFIG", 8 },
+  { "PACKET_TYPE_CONFIG_ACK", 3 },
   { "PACKET_TYPE_DATA_1", 1 },
   { "PACKET_TYPE_DATA_2", 2 },
-  { "PACKET_TYPE_DEEP_SLEEP", 3 },
-  { "PACKET_TYPE_INFER_RESULT", 6 },
-  { "PACKET_TYPE_MODEL_CHUNK_REQUEST", 5 },
-  { "PACKET_TYPE_MODEL_STATUS", 4 },
+  { "PACKET_TYPE_DEEP_SLEEP", 4 },
+  { "PACKET_TYPE_INFER_RESULT", 7 },
+  { "PACKET_TYPE_MODEL_CHUNK_REQUEST", 6 },
+  { "PACKET_TYPE_MODEL_STATUS", 5 },
   { "PACKET_TYPE_NONE", 0 },
 };
 const ProtobufCEnumDescriptor packet_type__descriptor =
@@ -2027,11 +2031,11 @@ const ProtobufCEnumDescriptor packet_type__descriptor =
   "PacketType",
   "PacketType",
   "",
-  7,
+  9,
   packet_type__enum_values_by_number,
-  7,
+  9,
   packet_type__enum_values_by_name,
-  2,
+  1,
   packet_type__value_ranges,
   NULL,NULL,NULL,NULL   /* reserved[1234] */
 };

@@ -343,7 +343,7 @@ void app_main() {
             free(init_pkt.data);
             continue;
         }
-        current_config = config__unpack(NULL, init_pkt.size, init_pkt.data);
+        current_config = config_unpack_typed(init_pkt.data, init_pkt.size);
         free(init_pkt.data);
         if (current_config == NULL) {
             ESP_LOGW(TAG, "error al desempaquetar paquete de configuración, se descarta");

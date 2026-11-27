@@ -10,15 +10,22 @@ UTILIDAD PRINCIPAL
         desde el device:   bytes -> Data_1 | Data_2 | ConfigAckData | deep sleep
 
 PAQUETES TIPADOS
-    La telemetría viaja con un byte de tipo al principio, para poder saber qué
-    mensaje protobuf viene detrás sin intentar decodificarlos todos:
+    Todo mensaje del contrato viaja con un byte de tipo al principio, en los
+    dos sentidos, para saber qué mensaje protobuf viene detrás sin intentar
+    decodificarlos todos ni depender del canal por el que llegó:
 
         0x01  Data_1  BME688: temperatura, presión, humedad, gas
         0x02  Data_2       BMI270 + BMM350: acelerómetro, giroscopio, magnetómetro
+        0x03  ConfigAck      el device confirma (o rechaza) una config
         0x04  deep sleep     aviso de que el device se va a dormir
         0x05  ModelStatus        INFER: estado del modelo y prueba de vida
         0x06  ModelChunkRequest  INFER: el device pide un trozo del modelo
         0x07  InferResult        INFER: la respuesta a un pedido de inferencia
+        0x08  Config         servidor -> device
+
+    Hasta memoria-v1, Config y ConfigAck iban sin tipo. Los mensajes que el
+    servidor baja en INFER (manifiesto, trozos, pedidos de inferencia) siguen
+    sin él: cada uno tiene su tópico MQTT e INFER no entra en la evaluación.
 
     Los valores se definen en el enum PacketType de schema.proto.
 
@@ -27,8 +34,8 @@ PAQUETES TIPADOS
     (ver transport.py).
 
     `deserialize_typed_packet()` es el punto de entrada de la telemetría: lee
-    ese byte y delega en el deserializador que corresponda. El ACK de config no
-    usa este esquema; va por `deserialize_config_ack()`.
+    ese byte y delega en el deserializador que corresponda. Config y ConfigAck
+    tienen sus propias funciones, que ponen y exigen su byte.
 
 SINCRONIZACIÓN CON EL FIRMWARE
     El schema tiene que calzar con el del firmware, en
@@ -52,31 +59,25 @@ class DataCodec:
     En caso de querer cambiar la forma de enviar los datos (JSON por ejemplo)
     solo se tendrá que modificar esto."""
     # Los valores salen del enum PacketType de schema.proto, que es también de
-    # donde los toma el firmware. El 3 no se usa: el ConfigAck viaja sin
-    # prefijo de tipo (ver deserialize_config_ack).
+    # donde los toma el firmware.
     TYPE_DATA_1 = schema_pb2.PACKET_TYPE_DATA_1
     TYPE_DATA_2 = schema_pb2.PACKET_TYPE_DATA_2
+    TYPE_CONFIG_ACK = schema_pb2.PACKET_TYPE_CONFIG_ACK
+    TYPE_CONFIG = schema_pb2.PACKET_TYPE_CONFIG
     TYPE_DEEP_SLEEP = schema_pb2.PACKET_TYPE_DEEP_SLEEP
     # Los tres que manda el device en INFER.
     TYPE_MODEL_STATUS = schema_pb2.PACKET_TYPE_MODEL_STATUS
     TYPE_MODEL_CHUNK_REQUEST = schema_pb2.PACKET_TYPE_MODEL_CHUNK_REQUEST
     TYPE_INFER_RESULT = schema_pb2.PACKET_TYPE_INFER_RESULT
 
-    # Los tipos que llevan byte de prefijo, para poder descartar de una que un
-    # paquete sea un ACK sin intentar decodificarlo (ver is_typed_packet).
-    TYPED_PREFIXES = frozenset({TYPE_DATA_1, TYPE_DATA_2, TYPE_DEEP_SLEEP,
-                                TYPE_MODEL_STATUS, TYPE_MODEL_CHUNK_REQUEST,
-                                TYPE_INFER_RESULT})
-
     @staticmethod
-    def is_typed_packet(packet: bytes) -> bool:
-        """True si el paquete empieza con uno de los bytes de tipo.
+    def is_config_ack(packet: bytes) -> bool:
+        """True si el paquete es un ConfigAck: lo dice su primer byte.
 
-        Sirve para no pasarle telemetría al parser de ConfigAck. Un ConfigAck
-        es protobuf crudo, sin prefijo: su primer byte es el tag del campo 1
-        (0x0A), así que no colisiona con ninguno de los tipos.
+        Hasta memoria-v1 el ACK viajaba sin tipo y se reconocía por descarte
+        (no empezaba con ningún tipo conocido). Ahora se reconoce por lo que es.
         """
-        return bool(packet) and packet[0] in DataCodec.TYPED_PREFIXES
+        return bool(packet) and packet[0] == DataCodec.TYPE_CONFIG_ACK
 
     @staticmethod
     def split_typed_packet(packet: bytes) -> tuple[int | None, bytes]:
@@ -188,7 +189,7 @@ class DataCodec:
 
     @staticmethod
     def serialize_config(config: ConfigData) -> bytes:
-        """Convierte ConfigData -> protobuf Config -> bytes."""
+        """Convierte ConfigData -> [TYPE_CONFIG][protobuf]."""
         pb = schema_pb2.Config()
         pb.id_device = config.id_device
         pb.config_version = config.config_version
@@ -212,14 +213,17 @@ class DataCodec:
         # leer la base y mandar la config puede pasar un handshake BLE entero, y
         # esa demora quedaría como atraso en el reloj del device.
         pb.time_server_us = utc_epoch_now_us()
-        return pb.SerializeToString()
+        return bytes([DataCodec.TYPE_CONFIG]) + pb.SerializeToString()
 
     @staticmethod
     def deserialize_config(packet: bytes) -> ConfigData | None:
-        """Convierte bytes -> protobuf Config -> ConfigData."""
+        """Convierte [TYPE_CONFIG][protobuf] -> ConfigData. None si no trae ese tipo."""
+        if not packet or packet[0] != DataCodec.TYPE_CONFIG:
+            log("Config descartada: no empieza con TYPE_CONFIG")
+            return None
         try:
             pb = schema_pb2.Config()
-            pb.ParseFromString(packet)
+            pb.ParseFromString(packet[1:])
         except Exception as e:
             log(f"Error al desempaquetar el paquete: {e}")
             return None
@@ -247,21 +251,23 @@ class DataCodec:
 
     @staticmethod
     def serialize_config_ack(ack: "ConfigAckData") -> bytes:
-        """Convierte ConfigAckData -> protobuf ConfigAck -> bytes."""
+        """Convierte ConfigAckData -> [TYPE_CONFIG_ACK][protobuf]."""
         pb = schema_pb2.ConfigAck()
         pb.id_device = ack.id_device
         pb.config_version = ack.config_version
         pb.applied = ack.applied
         pb.time_client = ack.time_client
         pb.model_version_active = ack.model_version_active
-        return pb.SerializeToString()
+        return bytes([DataCodec.TYPE_CONFIG_ACK]) + pb.SerializeToString()
 
     @staticmethod
     def deserialize_config_ack(packet: bytes) -> "ConfigAckData" | None:
-        """Convierte bytes -> protobuf ConfigAck -> ConfigAckData."""
+        """Convierte [TYPE_CONFIG_ACK][protobuf] -> ConfigAckData. None si no trae ese tipo."""
+        if not DataCodec.is_config_ack(packet):
+            return None
         try:
             pb = schema_pb2.ConfigAck()
-            pb.ParseFromString(packet)
+            pb.ParseFromString(packet[1:])
         except Exception as e:
             log(f"Error al desempaquetar el ACK: {e}")
             return None

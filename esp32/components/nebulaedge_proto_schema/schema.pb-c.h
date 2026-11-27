@@ -30,8 +30,15 @@ typedef struct InferResult InferResult;
 /* --- enums --- */
 
 /*
- * Primer byte de los paquetes "tipados" que el device le manda al servidor:
- * [tipo][protobuf]. El ConfigAck es el único que viaja sin ese byte.
+ * Primer byte de todos los mensajes del contrato, en los dos sentidos:
+ * [tipo][protobuf]. Una sola regla: el receptor sabe qué es cada paquete por
+ * su primer byte, sin depender del canal por el que llegó.
+ * Hasta memoria-v1, Config y ConfigAck viajaban sin tipo: Config se reconocía
+ * por el canal y ConfigAck por descarte (no empezaba con ningún tipo conocido).
+ * Desde memoria-v2 también lo llevan.
+ * Fuera de esta regla quedan los mensajes que el servidor le baja al device en
+ * INFER (ModelManifest, ModelChunk, InferRequest): cada uno tiene su propio
+ * tópico MQTT, e INFER no entra en la evaluación.
  */
 typedef enum _PacketType {
   /*
@@ -41,12 +48,20 @@ typedef enum _PacketType {
   PACKET_TYPE__PACKET_TYPE_DATA_1 = 1,
   PACKET_TYPE__PACKET_TYPE_DATA_2 = 2,
   /*
+   * device -> servidor
+   */
+  PACKET_TYPE__PACKET_TYPE_CONFIG_ACK = 3,
+  /*
    * aviso de deep sleep: [0x04]['d']['s']
    */
   PACKET_TYPE__PACKET_TYPE_DEEP_SLEEP = 4,
   PACKET_TYPE__PACKET_TYPE_MODEL_STATUS = 5,
   PACKET_TYPE__PACKET_TYPE_MODEL_CHUNK_REQUEST = 6,
-  PACKET_TYPE__PACKET_TYPE_INFER_RESULT = 7
+  PACKET_TYPE__PACKET_TYPE_INFER_RESULT = 7,
+  /*
+   * servidor -> device
+   */
+  PACKET_TYPE__PACKET_TYPE_CONFIG = 8
     PROTOBUF_C__FORCE_ENUM_TO_BE_INT_SIZE(PACKET_TYPE)
 } PacketType;
 /*

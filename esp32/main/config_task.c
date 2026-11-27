@@ -25,6 +25,22 @@ bool protocol_conf_is_valid(const Config *c) {
     return c->protocol_conf >= 0 && c->protocol_conf < PROTOCOL_COUNT;
 }
 
+/* Desempaqueta una Config tal como llega por el cable: [PACKET_TYPE_CONFIG][protobuf].
+ * Es el único punto de entrada de una Config desde la red, por los cuatro
+ * transportes. La NVS no pasa por acá: ahí la Config se guarda sin tipo, porque
+ * es un dato interno y no un mensaje (ver nebulaedge_config_store). */
+Config *config_unpack_typed(const uint8_t *buf, size_t len) {
+    if (buf == NULL || len < 2) {
+        return NULL;
+    }
+    if (buf[0] != PACKET_TYPE__PACKET_TYPE_CONFIG) {
+        ESP_LOGW(TAG, "Config descartada: tipo 0x%02x, se esperaba 0x%02x (¿servidor anterior a memoria-v2?)",
+                 buf[0], PACKET_TYPE__PACKET_TYPE_CONFIG);
+        return NULL;
+    }
+    return config__unpack(NULL, len - 1, buf + 1);
+}
+
 // Recibe dos configuraciones y retorna un booleano si son diferentes o iguales
 static bool config_has_changed(Config *old, Config *new) {
     /* Sin config previa, cualquiera es nueva. El caller de más arriba ya
@@ -70,13 +86,16 @@ static void send_config_ack(protocol_t over, const Config *cfg, bool applied) {
     ack.time_client = device_clock_now_s();
     ack.model_version_active = model_store_active_version();
 
-    size_t size = config_ack__get_packed_size(&ack);
+    /* [PACKET_TYPE_CONFIG_ACK][protobuf], como todo mensaje del contrato. El
+     * mismo buffer queda en la característica D de BLE. */
+    size_t size = 1 + config_ack__get_packed_size(&ack);
     uint8_t *buf = malloc(size);
     if (!buf) {
         ESP_LOGE(TAG, "No hay memoria para el ACK de config");
         return;
     }
-    config_ack__pack(&ack, buf);
+    buf[0] = PACKET_TYPE__PACKET_TYPE_CONFIG_ACK;
+    config_ack__pack(&ack, buf + 1);
 
     int sent = 0;
     for (int i = 0; i < proto->control_repeats; i++) {

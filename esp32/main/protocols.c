@@ -16,6 +16,7 @@
 #include "schema.pb-c.h"
 #include "app.h"
 #include "protocols.h"
+#include "config_task.h"
 #include "power.h"
 
 /* Tamaño del buffer donde se recibe una config cruda en UDP y TCP. Vive en la
@@ -66,7 +67,7 @@ static Config *mqtt_recv_config(void) {
     }
 
     bool retained = pkt.data[0] != 0;
-    Config *cfg = config__unpack(NULL, pkt.size - 1, pkt.data + 1);
+    Config *cfg = config_unpack_typed(pkt.data + 1, pkt.size - 1);    // [retained][tipo][protobuf]
     free(pkt.data);
 
     if (cfg == NULL) {
@@ -139,7 +140,7 @@ static Config *udp_recv_config(void) {
         return NULL;    // timeout del socket; la task vuelve a mirar la compuerta
     }
 
-    Config *cfg = config__unpack(NULL, len_recv, buffer);
+    Config *cfg = config_unpack_typed(buffer, len_recv);
     if (!cfg) {
         ESP_LOGI(TAG_GET_RSP_UDP, "UDP: error al desempaquetar");
     }
@@ -195,7 +196,7 @@ static Config *tcp_recv_config(void) {
         return NULL;    // timeout del socket; la task vuelve a mirar la compuerta
     }
 
-    Config *cfg = config__unpack(NULL, len_recv, buffer);
+    Config *cfg = config_unpack_typed(buffer, len_recv);
     if (!cfg) {
         ESP_LOGI(TAG_GET_RSP_TCP, "TCP: error al desempaquetar");
     }
@@ -260,7 +261,7 @@ Config *ble_config_from_queue(uint32_t wait_ms) {
         return NULL;
     }
 
-    Config *cfg = config__unpack(NULL, pkt.size, pkt.data);
+    Config *cfg = config_unpack_typed(pkt.data, pkt.size);
     free(pkt.data);
 
     if (cfg == NULL) {

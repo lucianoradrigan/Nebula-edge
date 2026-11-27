@@ -312,11 +312,10 @@ class ProtocolSession(DeviceSession):
                 if pkt is None:
                     break
 
-                # La telemetría y el aviso de deep sleep llevan byte de tipo y
-                # nunca son un ACK: pasarlos igual por deserialize_config_ack()
-                # solo llenaba el log de "Error al desempaquetar el ACK" por
-                # cada paquete que llegaba durante la espera.
-                if DataCodec.is_typed_packet(pkt):
+                # El primer byte dice qué es: lo que no es un ConfigAck
+                # (telemetría, aviso de deep sleep) sigue su camino normal
+                # mientras se espera el ACK.
+                if not DataCodec.is_config_ack(pkt):
                     routed = await self._router.route(pkt, self.device_id, source=tx.name)
                     if routed.outcome == PacketOutcome.TELEMETRY:
                         self._update_last_client_time(routed.data)

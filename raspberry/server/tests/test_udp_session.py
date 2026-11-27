@@ -352,15 +352,12 @@ class UdpSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(result, "run() debía devolver la config aplicada")
         self.assertEqual(result.config_version, 2)
 
-    async def test_typed_packets_are_never_parsed_as_ack(self):
-        """La telemetría que llega esperando el ACK no pasa por el parser de ACK.
-
-        Lleva byte de tipo, así que nunca puede ser un ConfigAck: intentarlo
-        igual solo ensuciaba el log con un error por cada paquete recibido.
-        """
-        self.assertTrue(DataCodec.is_typed_packet(data_1_packet(applied_version=1)))
-        self.assertTrue(DataCodec.is_typed_packet(DEEP_SLEEP_PACKET))
-        self.assertFalse(DataCodec.is_typed_packet(config_ack_packet(version=2)))
+    async def test_only_config_ack_is_parsed_as_ack(self):
+        """Esperando el ACK, el primer byte decide: solo un ConfigAck va al
+        parser de ACK; la telemetría y el aviso de deep sleep siguen al router."""
+        self.assertFalse(DataCodec.is_config_ack(data_1_packet(applied_version=1)))
+        self.assertFalse(DataCodec.is_config_ack(DEEP_SLEEP_PACKET))
+        self.assertTrue(DataCodec.is_config_ack(config_ack_packet(version=2)))
 
     async def test_proactive_push_without_incoming_telemetry(self):
         """La sesión detecta el cambio de config sondeando la BD, sin depender

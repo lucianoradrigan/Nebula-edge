@@ -21,11 +21,27 @@ class ContractTests(unittest.TestCase):
 
     def test_packet_type_bytes(self):
         self.assertEqual(
-            (DataCodec.TYPE_DATA_1, DataCodec.TYPE_DATA_2, DataCodec.TYPE_DEEP_SLEEP,
-             DataCodec.TYPE_MODEL_STATUS, DataCodec.TYPE_MODEL_CHUNK_REQUEST,
-             DataCodec.TYPE_INFER_RESULT),
-            (0x01, 0x02, 0x04, 0x05, 0x06, 0x07),
+            (DataCodec.TYPE_DATA_1, DataCodec.TYPE_DATA_2, DataCodec.TYPE_CONFIG_ACK,
+             DataCodec.TYPE_DEEP_SLEEP, DataCodec.TYPE_MODEL_STATUS,
+             DataCodec.TYPE_MODEL_CHUNK_REQUEST, DataCodec.TYPE_INFER_RESULT,
+             DataCodec.TYPE_CONFIG),
+            (0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08),
         )
+
+    def test_config_and_ack_start_with_their_type(self):
+        """Desde memoria-v2, Config y ConfigAck llevan su byte de tipo como el
+        resto del contrato. El firmware los exige (config_unpack_typed() y
+        send_config_ack() en config_task.c)."""
+        from tests.fakes import config_ack_packet, make_config
+        self.assertEqual(DataCodec.serialize_config(make_config(1))[0], 0x08)
+        self.assertEqual(config_ack_packet(version=1)[0], 0x03)
+
+    def test_untyped_config_and_ack_are_rejected(self):
+        """Un Config o ConfigAck sin tipo (formato de memoria-v1) se descarta
+        en vez de interpretarse."""
+        from tests.fakes import config_ack_packet, make_config
+        self.assertIsNone(DataCodec.deserialize_config(DataCodec.serialize_config(make_config(1))[1:]))
+        self.assertIsNone(DataCodec.deserialize_config_ack(config_ack_packet(version=1)[1:]))
 
     def test_protocol_numbers(self):
         self.assertEqual(
@@ -65,7 +81,7 @@ class ContractTests(unittest.TestCase):
         cfg = make_config(1)
         before = time.time_ns() // 1000
         pb = schema_pb2.Config()
-        pb.ParseFromString(DataCodec.serialize_config(cfg))
+        pb.ParseFromString(DataCodec.serialize_config(cfg)[1:])
         self.assertTrue(before <= pb.time_server_us <= time.time_ns() // 1000)
 
     def test_schema_proto_is_the_same_on_both_sides(self):
