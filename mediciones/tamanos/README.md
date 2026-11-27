@@ -5,8 +5,9 @@ versiones de JSON con los mismos campos. Es un cálculo en el computador: no
 pasa por la placa ni por la red.
 
 - **Protobuf:** `SerializeToString()` con el `schema_pb2` del servidor, más el
-  byte de tipo en los mensajes que lo llevan en el cable (Data_1, Data_2 y los
-  de INFER). Config y ConfigAck no lo llevan.
+  byte de tipo que lleva en el cable cada mensaje de la tabla. Desde
+  `memoria-v2` también lo llevan Config y ConfigAck; con `memoria-v1` medían
+  1 B menos (Config 123,3 y ConfigAck 29,7).
 - **JSON cJSON:** lo que escribiría `cJSON_PrintUnformatted()` en el ESP32. cJSON
   guarda cada número como double, así que un float32 sale con `%1.15g` o, si eso
   no recupera el valor, con `%1.17g`. El formato está imitado en Python; no se
@@ -44,8 +45,10 @@ Necesita `\usepackage{makecell}` en el preámbulo.
 
 ## Versión del contrato
 
-- `raspberry/server/schema.proto`: último cambio en `f245020` (2026-11-03), sin
-  cambios desde el tag `memoria-v1`. SHA-256
+- `raspberry/server/schema.proto` de `memoria-v2`: agrega `PACKET_TYPE_CONFIG_ACK = 3`
+  y `PACKET_TYPE_CONFIG = 8` al enum PacketType. Los mensajes no cambian. SHA-256
+  `c8a809043a3e3dfbd60646bc210f2b1746192b075ac3d8e44fbfdf4f2614f028`.
+- El de `memoria-v1` (`f245020`, 2026-11-03) tenía el SHA-256
   `d2c02ba831cd50f69c5f0a870100a6e761097ff8cd33e0535a02b4d42565e3f5`.
 - La copia del firmware (`esp32/components/nebulaedge_proto_schema/schema.proto`)
   es idéntica.
@@ -57,8 +60,8 @@ Necesita `\usepackage{makecell}` en el preámbulo.
 | Data_1 | 51,6 | 181,4 | 168,4 | 113,4 | 3,26× | 2,20× |
 | Data_2 (con acelerómetro) | 80,6 | 359,0 | 276,9 | 211,9 | 3,44× | 2,63× |
 | Data_2 (acelerómetro en 0) | 65,6 | 307,2 | 258,6 | 193,6 | 3,94× | 2,95× |
-| Config | 123,3 | 431,7 | 431,7 | 250,7 | 3,50× | 2,03× |
-| ConfigAck | 29,7 | 118,7 | 118,7 | 67,7 | 4,00× | 2,28× |
+| Config | 124,3 | 431,7 | 431,7 | 250,7 | 3,47× | 2,02× |
+| ConfigAck | 30,7 | 118,7 | 118,7 | 67,7 | 3,87× | 2,21× |
 | ModelStatus | 48,7 | 255,5 | 246,2 | 126,2 | 5,06× | 2,59× |
 | ModelChunkRequest | 24,0 | 68,1 | 68,1 | 41,1 | 2,84× | 1,71× |
 | InferResult C1 | 61,9 | 334,6 | 288,8 | 177,8 | 4,67× | 2,88× |

@@ -4,9 +4,9 @@ Genera N mensajes sintéticos por tipo, con valores en los rangos y unidades
 que produce el firmware, y mide cada uno en cuatro codificaciones:
 
   protobuf    : SerializeToString() con el schema_pb2 del servidor, más el byte
-                de tipo [PacketType] en los mensajes que lo llevan en el cable
-                (Data_1, Data_2, ModelStatus, ModelChunkRequest, InferResult).
-                Config y ConfigAck viajan sin ese byte.
+                de tipo [PacketType] en los mensajes que lo llevan en el cable:
+                desde memoria-v2, todos los de esta tabla (Data_1, Data_2,
+                Config, ConfigAck, ModelStatus, ModelChunkRequest, InferResult).
   JSON cJSON  : lo que escribiría cJSON_PrintUnformatted() en el ESP32. cJSON
                 guarda todo número como double: un float32 se imprime con
                 %1.15g y, si eso no recupera el double, con %1.17g.
@@ -159,13 +159,13 @@ def gen_config():
              time_client=T0 + rng.randrange(10**6),
              model_version=0, infer_source=0,
              time_server_us=time_us())
-    return pb.Config(**d), d, False
+    return pb.Config(**d), d, True
 
 
 def gen_config_ack():
     d = dict(id_device=mac(), config_version=rng.randint(1, 400), applied=True,
              time_client=T0 + rng.randrange(10**6), model_version_active=0)
-    return pb.ConfigAck(**d), d, False
+    return pb.ConfigAck(**d), d, True
 
 
 def gen_model_status():
@@ -283,7 +283,7 @@ TEX_TAIL = r"""    \hline
 Se generaron 5000 mensajes sintéticos por tipo, con valores en los rangos y
 unidades que entrega el firmware, y cada uno se serializó en protobuf con el
 \texttt{schema.proto} que usan el firmware y el servidor, sumando el byte de
-tipo en Data\_1 y Data\_2, que lo llevan en el cable.
+tipo que cada mensaje lleva en el cable.
 En JSON se usaron los mismos nombres de campo en tres variantes: cJSON
 reproduce la salida de \texttt{cJSON\_PrintUnformatted}, que escribe cada
 float32 como double con hasta 17 dígitos; mínimo escribe cada float32 con la
