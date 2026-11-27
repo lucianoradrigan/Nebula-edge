@@ -1,0 +1,20 @@
+menu "NebulaEdge"
+
+    config NEBULAEDGE_DUMMY_SENSORS
+        bool "Datos dummy en vez de leer sensores"
+        default n
+        help
+            Para placas ESP32-S3 genéricas sin sensores, usadas en las pruebas de
+            saturación con muchas placas. Las productoras de telemetría llenan
+            Data_1 y Data_2 con valores sintéticos en vez de leer el BME688, el
+            BMI270 y el BMM350. Todo lo demás (transportes, compuerta, ventana de
+            deep sleep, seq, reloj, BLE) es el mismo código.
+
+            Los valores no son cero a propósito: proto3 omite los campos en cero,
+            y un paquete de ceros sería más chico que uno real y falsearía el
+            throughput medido.
+
+            Apagada por defecto: el firmware de las IM-V2 no cambia. Se activa con
+            sdkconfig.defaults.dummy (ver esp32/README.md).
+
+endmenu

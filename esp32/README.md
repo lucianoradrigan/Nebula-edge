@@ -64,6 +64,24 @@ Notas:
 - Ajusta el puerto según tu entorno.
 - El target usado por este proyecto es `esp32s3`.
 
+### Variante con datos dummy (placas sin sensores)
+
+Para las pruebas de saturación con ESP32-S3 genéricas (por ejemplo N16R8, con
+16 MB de flash) hay una variante que no lee sensores: las productoras llenan
+Data_1 y Data_2 con valores sintéticos distintos de cero, del mismo tamaño que
+los reales. El resto del firmware es idéntico. Se compila en un directorio
+aparte, sin tocar el build de las IM-V2:
+
+```bash
+cd esp32
+idf.py -B build_dummy -D SDKCONFIG=build_dummy/sdkconfig \
+  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.dummy" build
+../bench/flash_lote.sh build_dummy     # flashea y verifica todas las conectadas
+```
+
+La opción es `CONFIG_NEBULAEDGE_DUMMY_SENSORS` (`main/Kconfig.projbuild`), apagada
+por defecto.
+
 ## 5) Flujo de arranque esperado
 
 1. El dispositivo inicia BLE.

@@ -7,6 +7,7 @@ nebulaedge.code-workspace
 esp32/.venv/
 esp32/vscode/
 esp32/build/
+esp32/build_dummy/
 esp32/sdkconfig
 esp32/sdkconfig.old
 esp32/components/**/build/
@@ -48,3 +49,6 @@ ml/testset_*.sql
 
 # Herramienta local: compila en el Mac y flashea las placas de la Raspberry.
 esp32/flash_remote.sh
+
+# Caché de Python (bench/, raspberry/server/, ml/)
+__pycache__/

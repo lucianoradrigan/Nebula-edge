@@ -1,0 +1,8 @@
+# Variante para placas ESP32-S3 genéricas sin sensores (pruebas de saturación).
+# Se compila encima de sdkconfig.defaults, en un directorio de build aparte:
+#
+#   idf.py -B build_dummy -D SDKCONFIG=build_dummy/sdkconfig \
+#          -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.dummy" build
+#
+# Ver main/Kconfig.projbuild.
+CONFIG_NEBULAEDGE_DUMMY_SENSORS=y

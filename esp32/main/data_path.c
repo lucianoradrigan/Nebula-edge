@@ -153,6 +153,40 @@ static uint32_t packet_interval_s(void) {
     return current_config->send_interval_s;
 }
 
+#ifdef CONFIG_NEBULAEDGE_DUMMY_SENSORS
+/* DATOS DUMMY (placas genéricas sin sensores, ver Kconfig.projbuild)
+ *
+ * Valores con magnitudes reales que varían un poco con el seq, para que cada
+ * paquete sea distinto y ninguno sea cero: un campo en cero no viaja en
+ * proto3, y el paquete saldría más chico que uno real. No pretenden ser una
+ * medición: sirven de carga útil del tamaño correcto. */
+static float dummy_wave(uint32_t seq, uint32_t period, float amplitude) {
+    // Diente de sierra simétrico entre -amplitude y +amplitude, sin libm.
+    float phase = (float)(seq % period) / (float)period;    // 0..1
+    float tri = phase < 0.5f ? phase * 4.0f - 1.0f : 3.0f - phase * 4.0f;
+    return amplitude * tri;
+}
+
+static void fill_dummy_data_1(Data1 *d, uint32_t seq) {
+    d->temperature = 22.5f + dummy_wave(seq, 600, 1.5f);           // °C
+    d->press       = 94000 + (int32_t)dummy_wave(seq, 900, 150.0f); // Pa
+    d->hum         = 45 + (int32_t)dummy_wave(seq, 700, 5.0f);      // %
+    d->co          = 95000.0f + dummy_wave(seq, 300, 3000.0f);     // Ω (gas)
+}
+
+static void fill_dummy_data_2(Data2 *d, uint32_t seq) {
+    d->acc_x = 0.10f + dummy_wave(seq, 7, 0.02f);       // m/s²
+    d->acc_y = 0.05f + dummy_wave(seq, 11, 0.02f);
+    d->acc_z = 9.81f + dummy_wave(seq, 13, 0.02f);
+    d->gyr_x = 0.002f + dummy_wave(seq, 17, 0.001f);    // rad/s
+    d->gyr_y = -0.010f + dummy_wave(seq, 19, 0.001f);
+    d->gyr_z = 0.001f + dummy_wave(seq, 23, 0.001f);
+    d->mag_x = 20.0f + dummy_wave(seq, 29, 0.5f);       // µT
+    d->mag_y = -5.0f + dummy_wave(seq, 31, 0.5f);
+    d->mag_z = 40.0f + dummy_wave(seq, 37, 0.5f);
+}
+#endif
+
 // GEN_DATA: BMI270 + BMM350 -> paquete Data_2, cada send_interval_s.
 void vTaskCollectInertial(void *pvParameters) {
     for (;;) {
@@ -183,6 +217,9 @@ void vTaskCollectInertial(void *pvParameters) {
          * BANCO: esto importa en la IM-V2, que no tiene el BMI270 poblado. Con
          * el acelerómetro obligatorio no salía NINGÚN Data_2 y el flujo rápido
          * desaparecía entero. */
+#ifdef CONFIG_NEBULAEDGE_DUMMY_SENSORS
+        fill_dummy_data_2(&data_2, data_2.seq);
+#else
         bmi270_reading_t imu;
         if (bmi270_read(&imu) == ESP_OK) {
             data_2.acc_x = imu.acc_x_ms2;
@@ -199,6 +236,7 @@ void vTaskCollectInertial(void *pvParameters) {
             data_2.mag_y = mag.mag_y_ut;
             data_2.mag_z = mag.mag_z_ut;
         }
+#endif
 
         // Serializa el mensaje protobuf, con el byte de tipo por delante
         packet_t packet;
@@ -227,8 +265,10 @@ void vTaskCollectInertial(void *pvParameters) {
 
 // GEN_DATA: BME688 -> paquete Data_1, cada send_interval_s.
 void vTaskCollectEnvironmental(void *pvParameters) {
+#ifndef CONFIG_NEBULAEDGE_DUMMY_SENSORS
     uint32_t bme688_failures = 0;       // lecturas fallidas seguidas
     int64_t bme688_last_warn_us = 0;
+#endif
 
     for (;;) {
         // Punto seguro: acá no hay memoria reservada ni bus tomado.
@@ -254,6 +294,9 @@ void vTaskCollectEnvironmental(void *pvParameters) {
          * igual que en la task rápida y que en el contrato original. El costo
          * es que ese cero no se distingue de una medición legítima de cero:
          * el warning de acá es la única señal de que el sensor no respondió. */
+#ifdef CONFIG_NEBULAEDGE_DUMMY_SENSORS
+        fill_dummy_data_1(&data_1, data_1.seq);
+#else
         bme688_reading_t ambient;
         if (bme688_read(&ambient) == ESP_OK) {
             data_1.temperature = ambient.temperature_c;
@@ -283,6 +326,7 @@ void vTaskCollectEnvironmental(void *pvParameters) {
                 bme688_last_warn_us = now_us;
             }
         }
+#endif
 
         // Serializa el mensaje protobuf, con el byte de tipo por delante
         packet_t packet;
