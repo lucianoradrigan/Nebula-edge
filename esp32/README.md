@@ -82,6 +82,33 @@ idf.py -B build_dummy -D SDKCONFIG=build_dummy/sdkconfig \
 La opción es `CONFIG_NEBULAEDGE_DUMMY_SENSORS` (`main/Kconfig.projbuild`), apagada
 por defecto.
 
+### Variante para ESP32 clásico (ESP-WROOM-32, 4 MB)
+
+Las genéricas pueden ser ESP32 clásico en vez de S3. Para ellas hay un target
+aparte, siempre con datos dummy:
+
+```bash
+cd esp32
+idf.py -B build_esp32 -D IDF_TARGET=esp32 -D SDKCONFIG=build_esp32/sdkconfig \
+  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.dummy" build
+../bench/flash_lote.sh --chip esp32    # puertos ttyUSB* / cu.usbserial*, nunca ttyUSB0
+```
+
+Qué cambia respecto del S3 (el código de la aplicación es el mismo):
+
+- `sdkconfig.defaults.esp32`, que ESP-IDF carga solo con target `esp32`: flash de
+  4 MB, `partitions_4mb.csv` y la variante dummy activada.
+- Las optimizaciones de WiFi y lwIP en IRAM quedan en flash: con ellas faltaban
+  4,7 KB de IRAM. Con el ajuste, la IRAM queda al 84,6 %.
+- `partitions_4mb.csv`: una sola app `factory` de 3 MB, sin OTA ni particiones de
+  modelo (INFER no corre en estas placas; `model_store_init()` solo avisa).
+- `main/board_pinout.h`: I2C en GPIO 21/22 y SPI en 23/18/19 (sin uso, porque
+  no hay sensores ni SD).
+- Consola por UART0 a través del puente USB-UART, no por USB-JTAG.
+
+OJO: compilar con target `esp32` reescribe `target:` en `dependencies.lock`. Ese
+cambio no se commitea: el lock del repo es el de las IM-V2 (`esp32s3`).
+
 ## 5) Flujo de arranque esperado
 
 1. El dispositivo inicia BLE.

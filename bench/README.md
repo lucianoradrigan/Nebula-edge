@@ -13,7 +13,7 @@ las placas.
 | `bateria_runner.sh` | Corre un bloque entero: configs, márgenes, régimen, loggers, muestreo del AP, `pg_stat_statements` por corrida y export final |
 | `cfg_set.py` | Cambia protocolo, deep sleep, ventana e intervalo de una o más placas, subiendo su `config_version` |
 | `cfg_alta.py` | Da de alta placas nuevas en `config`, copiando una de referencia y con puertos UDP/TCP propios |
-| `flash_lote.sh` | Flashea y verifica todas las placas conectadas por USB, con `build` (IM-V2) o `build_dummy` (genéricas), e imprime sus MAC Bluetooth |
+| `flash_lote.sh` | Flashea y verifica todas las placas conectadas por USB, con `build` (IM-V2), `build_dummy` (genéricas S3) o `--chip esp32` (genéricas WROOM-32), e imprime sus MAC Bluetooth |
 | `ap_sampler.sh` | Estado del AP cada 2 s para todas las estaciones: RSSI, retransmisiones y cuántas hay asociadas |
 | `export.sh` | Exporta un rango de tiempo: `data_1`, `data_2`, `log`, log del servidor (con marcas de tiempo) y `pg_stat_statements` |
 | `analisis.py` | Resumen por corrida, placa y flujo: pérdida, latencia, jitter, tasa, transición, RSSI y `t_switch` descompuesto. Con `--reps`, mediana e IQR entre repeticiones |
@@ -29,6 +29,11 @@ rsync -a bench/ nebulaedge@nebulaedge:Nebula-edge/bench/
 cd esp32 && idf.py -B build_dummy -D SDKCONFIG=build_dummy/sdkconfig \
   -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.dummy" build
 ../bench/flash_lote.sh build_dummy          # imprime "MAC Bluetooth: ..."
+
+# Si las genéricas son ESP32 clásico (WROOM-32): ver esp32/README.md
+cd esp32 && idf.py -B build_esp32 -D IDF_TARGET=esp32 -D SDKCONFIG=build_esp32/sdkconfig \
+  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.dummy" build
+../bench/flash_lote.sh --chip esp32         # salta /dev/ttyUSB0 (LoRa)
 
 # En la Pi: darlas de alta (copiando la config de una IM-V2) y pegar la línea
 # GENERICAS="..." que imprime en placas.conf

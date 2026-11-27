@@ -23,8 +23,13 @@
 
 /* --- Bus I2C (sensores) --- */
 #define I2C_MASTER_FREQ_HZ      100000
+#if CONFIG_IDF_TARGET_ESP32
+#define I2C_MASTER_SCL_IO       GPIO_NUM_22
+#define I2C_MASTER_SDA_IO       GPIO_NUM_21
+#else
 #define I2C_MASTER_SCL_IO       GPIO_NUM_2      // im-v1: GPIO_NUM_47
 #define I2C_MASTER_SDA_IO       GPIO_NUM_42     // im-v1: GPIO_NUM_48
+#endif
 
 /* --- Bus SPI (microSD) ---
  *
@@ -38,9 +43,15 @@
  * Los tres valores de abajo coinciden con los del proyecto de bringup de la
  * IM-V2, que es el único código de la microSD probado contra la placa.
  */
+#if CONFIG_IDF_TARGET_ESP32
+#define PIN_NUM_MOSI            GPIO_NUM_23
+#define PIN_NUM_CLK             GPIO_NUM_18
+#define PIN_NUM_MISO            GPIO_NUM_19
+#else
 #define PIN_NUM_MOSI            GPIO_NUM_21     // im-v1: GPIO_NUM_2
 #define PIN_NUM_CLK             GPIO_NUM_38     // im-v1: GPIO_NUM_43
 #define PIN_NUM_MISO            GPIO_NUM_47     // im-v1: GPIO_NUM_44
+#endif
 
 /* Periférico SPI y reloj de la tarjeta. El bringup fija los dos explícitamente
  * en vez de tomar los de SDSPI_HOST_DEFAULT() (SPI2_HOST a 20 MHz), que es lo

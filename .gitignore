@@ -8,6 +8,7 @@ esp32/.venv/
 esp32/vscode/
 esp32/build/
 esp32/build_dummy/
+esp32/build_esp32/
 esp32/sdkconfig
 esp32/sdkconfig.old
 esp32/components/**/build/

@@ -1,0 +1,11 @@
+# Tabla de particiones para el ESP32 clásico (ESP-WROOM-32, 4 MB de flash), que
+# solo corre la variante dummy de las pruebas de saturación.
+#
+# Sin OTA ni particiones de modelo: no caben dos ranuras de app junto a
+# model_a/model_b en 4 MB, y INFER no se usa en estas placas. model_store_init()
+# solo registra un error si faltan model_a/model_b y el arranque sigue.
+
+# Name,     Type, SubType,  Offset,  Size,    Flags
+nvs,        data, nvs,      ,        0x6000,
+phy_init,   data, phy,      ,        0x1000,
+factory,    app,  factory,  ,        3M,
