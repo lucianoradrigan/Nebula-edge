@@ -82,6 +82,19 @@ idf.py -B build_dummy -D SDKCONFIG=build_dummy/sdkconfig \
 La opción es `CONFIG_NEBULAEDGE_DUMMY_SENSORS` (`main/Kconfig.projbuild`), apagada
 por defecto.
 
+### Variante IM-V1 (placa verde)
+
+La IM-V1 tiene los mismos sensores (más APDS-9960, GPS y micrófono, que el
+firmware no usa), pero su bus I2C va en SCL 47 / SDA 48. No tiene el expansor
+FXL6408, así que corre sin microSD:
+
+```bash
+cd esp32
+idf.py -B build_imv1 -D SDKCONFIG=build_imv1/sdkconfig \
+  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.imv1" build
+../bench/flash_lote.sh build_imv1
+```
+
 ### Variante para ESP32 clásico (ESP-WROOM-32, 4 MB)
 
 Las genéricas pueden ser ESP32 clásico en vez de S3. Para ellas hay un target
@@ -91,7 +104,7 @@ aparte, siempre con datos dummy:
 cd esp32
 idf.py -B build_esp32 -D IDF_TARGET=esp32 -D SDKCONFIG=build_esp32/sdkconfig \
   -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.dummy" build
-../bench/flash_lote.sh --chip esp32    # puertos ttyUSB* / cu.usbserial*, nunca ttyUSB0
+../bench/flash_lote.sh --chip esp32    # puertos ttyUSB* / cu.usbserial*
 ```
 
 Qué cambia respecto del S3 (el código de la aplicación es el mismo):

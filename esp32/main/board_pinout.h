@@ -26,6 +26,11 @@
 #if CONFIG_IDF_TARGET_ESP32
 #define I2C_MASTER_SCL_IO       GPIO_NUM_22
 #define I2C_MASTER_SDA_IO       GPIO_NUM_21
+#elif CONFIG_NEBULAEDGE_BOARD_IMV1
+/* IM-V1 (verde), con sdkconfig.defaults.imv1. Mismos pines que su proyecto
+ * original (im-v1/main/defs.h). */
+#define I2C_MASTER_SCL_IO       GPIO_NUM_47
+#define I2C_MASTER_SDA_IO       GPIO_NUM_48
 #else
 #define I2C_MASTER_SCL_IO       GPIO_NUM_2      // im-v1: GPIO_NUM_47
 #define I2C_MASTER_SDA_IO       GPIO_NUM_42     // im-v1: GPIO_NUM_48
@@ -47,6 +52,13 @@
 #define PIN_NUM_MOSI            GPIO_NUM_23
 #define PIN_NUM_CLK             GPIO_NUM_18
 #define PIN_NUM_MISO            GPIO_NUM_19
+#elif CONFIG_NEBULAEDGE_BOARD_IMV1
+/* Los de la IM-V1, solo para que no queden los de la IM-V2: su MISO (47) es
+ * el SCL de la IM-V1. No se usan, porque la microSD solo se monta si responde
+ * el FXL6408, y la IM-V1 no lo tiene (su CS era el GPIO 1, directo). */
+#define PIN_NUM_MOSI            GPIO_NUM_2
+#define PIN_NUM_CLK             GPIO_NUM_43
+#define PIN_NUM_MISO            GPIO_NUM_44
 #else
 #define PIN_NUM_MOSI            GPIO_NUM_21     // im-v1: GPIO_NUM_2
 #define PIN_NUM_CLK             GPIO_NUM_38     // im-v1: GPIO_NUM_43

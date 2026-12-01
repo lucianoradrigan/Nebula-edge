@@ -1,0 +1,8 @@
+# Variante para la IM-V1 (placa verde): el bus I2C de los sensores en GPIO 47/48.
+# Se compila encima de sdkconfig.defaults, en un directorio de build aparte:
+#
+#   idf.py -B build_imv1 -D SDKCONFIG=build_imv1/sdkconfig \
+#          -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.imv1" build
+#
+# Ver main/Kconfig.projbuild.
+CONFIG_NEBULAEDGE_BOARD_IMV1=y

@@ -17,4 +17,18 @@ menu "NebulaEdge"
             Apagada por defecto: el firmware de las IM-V2 no cambia. Se activa con
             sdkconfig.defaults.dummy (ver esp32/README.md).
 
+    config NEBULAEDGE_BOARD_IMV1
+        bool "Placa IM-V1 (verde): I2C en GPIO 47/48"
+        default n
+        depends on IDF_TARGET_ESP32S3
+        help
+            La IM-V1 tiene el bus I2C de los sensores en SCL 47 / SDA 48, en vez
+            de 2 / 42 como la IM-V2. Esta opción solo cambia esos dos pines (ver
+            main/board_pinout.h). La IM-V1 no tiene el expansor FXL6408, así que
+            el firmware sigue sin microSD, igual que en cualquier placa sin él.
+            APDS-9960, GPS y micrófono no se usan.
+
+            Apagada por defecto: el firmware de las IM-V2 no cambia. Se activa con
+            sdkconfig.defaults.imv1 (ver esp32/README.md).
+
 endmenu
