@@ -6,3 +6,9 @@
 #
 # Ver main/Kconfig.projbuild.
 CONFIG_NEBULAEDGE_BOARD_IMV1=y
+
+# La IM-V1 del banco tiene 4 MB de flash (esptool flash_id, 01-12), no 16: usa
+# la misma tabla que las WROOM-32, con una sola app de 3 MB, sin OTA ni
+# particiones de modelo (INFER no corre en esta placa).
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_4mb.csv"

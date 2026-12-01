@@ -1,5 +1,5 @@
-# Tabla de particiones para el ESP32 clásico (ESP-WROOM-32, 4 MB de flash), que
-# solo corre la variante dummy de las pruebas de saturación.
+# Tabla de particiones para las placas con 4 MB de flash: el ESP32 clásico
+# (ESP-WROOM-32, variante dummy) y la IM-V1 (ESP32-S3, sdkconfig.defaults.imv1).
 #
 # Sin OTA ni particiones de modelo: no caben dos ranuras de app junto a
 # model_a/model_b en 4 MB, y INFER no se usa en estas placas. model_store_init()
