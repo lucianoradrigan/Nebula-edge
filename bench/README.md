@@ -33,7 +33,7 @@ cd esp32 && idf.py -B build_dummy -D SDKCONFIG=build_dummy/sdkconfig \
 # Si las genéricas son ESP32 clásico (WROOM-32): ver esp32/README.md
 cd esp32 && idf.py -B build_esp32 -D IDF_TARGET=esp32 -D SDKCONFIG=build_esp32/sdkconfig \
   -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.dummy" build
-../bench/flash_lote.sh --chip esp32         # salta /dev/ttyUSB0 (LoRa)
+../bench/flash_lote.sh --chip esp32         # puertos ttyUSB* y by-id
 
 # En la Pi: darlas de alta (copiando la config de una IM-V2) y pegar la línea
 # GENERICAS="..." que imprime en placas.conf

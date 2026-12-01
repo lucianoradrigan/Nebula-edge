@@ -11,10 +11,8 @@
 #                    Para las S3 genéricas: build_dummy.
 # PORTS="p1 p2 ..." fija los puertos a mano en vez de buscarlos.
 #
-# En la Pi, /dev/ttyUSB0 es el LoRa: nunca se toca, ni por su nombre ni por un
-# enlace de /dev/serial/by-id que apunte a él. Si una placa queda en ttyUSB0
-# (porque el LoRa no está conectado), se avisa y se salta: reconectarla con el
-# LoRa enchufado primero, o pasarla en PORTS sabiendo lo que se hace.
+# Flashea todo puerto del tipo que corresponde al chip: no conectar a la vez
+# otros dispositivos serie del mismo tipo (otro puente USB-UART, por ejemplo).
 #
 # Imprime por placa: puerto, MAC Bluetooth (el id en la tabla config), si las
 # escrituras se verificaron y si la app calza con el binario. Al final, la
@@ -27,7 +25,6 @@ case "$CHIP" in
   *) echo "chip no soportado: $CHIP (esp32s3 o esp32)"; exit 1 ;;
 esac
 BUILD=${1:-$DEF_BUILD}
-LORA=/dev/ttyUSB0
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 DIR="$HERE/../esp32/$BUILD"
@@ -89,9 +86,6 @@ PORT_LIST=${PORTS:-$(buscar_puertos)}
 LIST=""
 for p in $PORT_LIST; do
   [ -e "$p" ] || { echo "$p: no existe"; continue; }
-  if [ "$(readlink -f "$p" 2>/dev/null || echo "$p")" = "$LORA" ] && [ -z "$PORTS" ]; then
-    echo "$p: es $LORA (LoRa), se salta"; continue
-  fi
   base=$(python -m esptool --chip "$CHIP" --port "$p" read_mac 2>&1 | awk '/MAC:/{print $2; exit}')
   [ -n "$base" ] || { echo "$p: no responde (¿otro chip o en uso?)"; continue; }
   bt=$(bt_mac "$base")
