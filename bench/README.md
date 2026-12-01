@@ -9,7 +9,7 @@ las placas.
 
 | Archivo | Qué hace |
 |---|---|
-| `placas.conf` | Las placas de la batería: `IMV2` (6, con sensores), `GENERICAS` (ESP32-S3 con datos dummy) y los puertos serie de las conectadas a la Pi |
+| `placas.conf` | Las placas de la batería por tipo (`AZULES`, `VERDE`, `CHICAS`, `WROOM`) y lo que usa el runner: `IMV2` (las 8 con sensores), `GENERICAS` (las de datos dummy) y los puertos serie de las conectadas a la Pi |
 | `bateria_runner.sh` | Corre un bloque entero: configs, márgenes, régimen, loggers, muestreo del AP, `pg_stat_statements` por corrida y export final |
 | `cfg_set.py` | Cambia protocolo, deep sleep, ventana e intervalo de una o más placas, subiendo su `config_version` |
 | `cfg_alta.py` | Da de alta placas nuevas en `config`, copiando una de referencia y con puertos UDP/TCP propios |
