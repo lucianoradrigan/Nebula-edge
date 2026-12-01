@@ -242,9 +242,28 @@ bloque_E10() {     # 24 h sin cambios: mezcla fija de protocolos
   log "FIN E10_r$REP"
 }
 
+# El reloj de la Pi tiene que estar sincronizado por NTP antes de medir: la
+# latencia sale de time_server, y la Pi no tiene RTC con respaldo. El 26-11
+# arrancó con el reloj ~26 h atrasado y NTP lo corrigió ~10 min después: un
+# bloque que partiera en ese tramo quedaría con todas sus latencias corridas.
+# Se espera hasta 2 min y, si no sincroniza, no se mide.
+reloj_sincronizado() {
+  local i
+  for i in $(seq 1 24); do
+    [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] && return 0
+    sleep 5
+  done
+  return 1
+}
+
 # --------------------------------------------------------------------- main
 type "bloque_$BLOQUE" > /dev/null 2>&1 || { echo "bloque desconocido: $BLOQUE"; exit 1; }
-log "BLOQUE $BLOQUE rep=$REP placas=$NTOT ($ORDEN)"
+if ! reloj_sincronizado; then
+  log "ABORTADO: el reloj de la Pi no está sincronizado por NTP (timedatectl NTPSynchronized != yes tras 2 min)"
+  touch "$D/done"
+  exit 1
+fi
+log "BLOQUE $BLOQUE rep=$REP placas=$NTOT ($ORDEN) reloj=NTP"
 salud &
 sampler_on
 loggers_on 200000

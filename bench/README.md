@@ -66,3 +66,5 @@ chico: una placa dormida no puede recibir la orden de despertar antes.
 - No abrir loggers serie con una prueba corriendo (ver CLAUDE.md).
 - `ap_caido` (E7) baja el AP con `nmcli`: correrlo supervisado.
 - Al terminar, el runner deja todas las placas en UDP sin deep sleep.
+- Antes de medir, el runner espera hasta 2 min a que el reloj de la Pi esté
+  sincronizado por NTP; si no lo está, deja `ABORTADO` en `runner.log` y no mide.
