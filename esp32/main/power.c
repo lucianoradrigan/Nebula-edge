@@ -9,6 +9,7 @@
 #include "nebulaedge_device.h"
 #include "nebulaedge_i2c.h"
 #include "nebulaedge_microsd.h"
+#include "nebulaedge_wifi.h"
 #include "bmm350.h"
 #include "bme688.h"
 #include "bmi270.h"
@@ -85,6 +86,22 @@ void deep_sleep_if_needed(void) {
     i2c_master_deinit(&bus_handle);
     
     vTaskDelay(pdMS_TO_TICKS(DEEP_SLEEP_SETTLE_MS));
+
+    /* Desasociarse del AP antes de dormir. Antes la placa entraba en deep
+     * sleep con la asociación viva: el AP la seguía contando como estación
+     * hasta expirarla, y con su tope de 8 un despertar podía quedarse sin
+     * cupo. Tras 30 s sin WiFi la placa se reinicia por diseño, y se perdían
+     * ~2 min de datos (DB:4E en Transporte, 51:CE en la prueba de resistencia
+     * del 01-12). BLE no usa WiFi: no hay nada que soltar.
+     *
+     * Va DESPUÉS de la espera y no junto a proto->close(): el aviso de deep
+     * sleep y el cierre de TCP quedan en la pila de lwIP y necesitan la radio
+     * encendida para salir o retransmitirse. Con la desasociación pegada al
+     * close(), un aviso se perdió y el servidor no aceptó la conexión
+     * siguiente hasta su timeout de 60 s (11 paquetes perdidos, 02-12). */
+    if (proto->needs_wifi) {
+        wifi_deinit_sta();
+    }
     
     ESP_LOGI(TAG, "Entrando deep sleep por %lu s", (unsigned long)current_config->sleep_time_s);
     device_clock_save_before_deep_sleep(sleep_us);

@@ -57,6 +57,9 @@ static char s_password[65];
  * vuelve, se reinicia para recibir config por BLE. */
 #define WIFI_LOST_RESTART_MS 60000
 static bool s_connected_once = false;   // ya hubo IP en esta sesión WiFi
+/* Margen para que la trama de deauth salga antes de apagar la radio. */
+#define WIFI_DEAUTH_DRAIN_MS 100
+
 static bool s_stopping = false;         // wifi_deinit_sta() en curso: las desconexiones son esperadas
 static TickType_t s_lost_at = 0;        // cuándo se perdió la red en operación (0 = conectado)
 
@@ -309,6 +312,14 @@ void wifi_deinit_sta(void) {
     }
     ESP_LOGI(TAG, "wifi_deinit_sta: stop/deinit wifi");
     s_stopping = true;          // la desconexión que sigue es pedida, no una pérdida
+
+    /* Desasociación explícita: esp_wifi_disconnect() manda al AP la trama de
+     * deauth, y el AP libera el cupo en el acto en vez de esperar a que la
+     * asociación expire. La espera corta le da tiempo a salir antes de apagar
+     * la radio. */
+    if (esp_wifi_disconnect() == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(WIFI_DEAUTH_DRAIN_MS));
+    }
     esp_wifi_stop();
     esp_wifi_deinit();
     if (s_handlers_registered) {
