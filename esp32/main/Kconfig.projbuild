@@ -4,8 +4,8 @@ menu "NebulaEdge"
         bool "Datos dummy en vez de leer sensores"
         default n
         help
-            Para placas ESP32-S3 genéricas sin sensores, usadas en las pruebas de
-            saturación con muchas placas. Las productoras de telemetría llenan
+            Para placas sin sensores (ESP32-S3 o ESP32 clásico), usadas en las
+            pruebas de saturación con muchas placas. Las productoras de telemetría llenan
             Data_1 y Data_2 con valores sintéticos en vez de leer el BME688, el
             BMI270 y el BMM350. Todo lo demás (transportes, compuerta, ventana de
             deep sleep, seq, reloj, BLE) es el mismo código.

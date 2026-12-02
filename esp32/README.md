@@ -97,8 +97,10 @@ idf.py -B build_imv1 -D SDKCONFIG=build_imv1/sdkconfig \
 
 ### Variante para ESP32 clásico (ESP-WROOM-32, 4 MB)
 
-Las genéricas pueden ser ESP32 clásico en vez de S3. Para ellas hay un target
-aparte, siempre con datos dummy:
+Las genéricas pueden ser ESP32 clásico en vez de S3. El chip se elige con
+`IDF_TARGET=esp32`, que carga solo `sdkconfig.defaults.esp32`. Que lea sensores o
+mande datos dummy se elige aparte, igual que en el S3: la WROOM-32 del banco no
+tiene sensores, así que lleva `sdkconfig.defaults.dummy`.
 
 ```bash
 cd esp32
@@ -110,13 +112,15 @@ idf.py -B build_esp32 -D IDF_TARGET=esp32 -D SDKCONFIG=build_esp32/sdkconfig \
 Qué cambia respecto del S3 (el código de la aplicación es el mismo):
 
 - `sdkconfig.defaults.esp32`, que ESP-IDF carga solo con target `esp32`: flash de
-  4 MB, `partitions_4mb.csv` y la variante dummy activada.
+  4 MB y `partitions_4mb.csv`. Solo ajustes de chip: los datos dummy vienen de
+  `sdkconfig.defaults.dummy`, que se pasa en el comando.
 - Las optimizaciones de WiFi y lwIP en IRAM quedan en flash: con ellas faltaban
   4,7 KB de IRAM. Con el ajuste, la IRAM queda al 84,6 %.
 - `partitions_4mb.csv`: una sola app `factory` de 3 MB, sin OTA ni particiones de
   modelo (INFER no corre en estas placas; `model_store_init()` solo avisa).
-- `main/board_pinout.h`: I2C en GPIO 21/22 y SPI en 23/18/19 (sin uso, porque
-  no hay sensores ni SD).
+- `main/board_pinout.h`: I2C en GPIO 21/22 y SPI en 23/18/19. En la WROOM-32 del
+  banco no se usan (no tiene sensores ni SD). Un ESP32 clásico con sensores en
+  21/22 se compila igual, sin `sdkconfig.defaults.dummy` (no probado en hardware).
 - Consola por UART0 a través del puente USB-UART, no por USB-JTAG.
 
 OJO: compilar con target `esp32` reescribe `target:` en `dependencies.lock`. Ese

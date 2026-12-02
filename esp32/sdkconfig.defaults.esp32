@@ -1,13 +1,20 @@
-# Ajustes para el ESP32 clásico (ESP-WROOM-32, 4 MB). ESP-IDF los carga solo
-# cuando el target es esp32, encima de sdkconfig.defaults (y de
-# sdkconfig.defaults.dummy si se pasa). El build de las IM-V2 (esp32s3) no los ve.
+# Ajustes de CHIP para el ESP32 clásico (ESP-WROOM-32, 4 MB). ESP-IDF los carga
+# solo cuando el target es esp32, encima de sdkconfig.defaults. El build de las
+# placas S3 no los ve.
+#
+# Este archivo responde una sola pregunta, «qué chip es». Si la placa lee
+# sensores o manda datos dummy es otra pregunta, y se responde aparte con
+# sdkconfig.defaults.dummy:
+#
+#   WROOM-32 sin sensores (la del banco):
+#     idf.py -B build_esp32 -D IDF_TARGET=esp32 -D SDKCONFIG=build_esp32/sdkconfig \
+#            -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.dummy" build
+#   ESP32 clásico con sensores en el I2C de main/board_pinout.h (21/22):
+#     el mismo comando, sin «;sdkconfig.defaults.dummy».
 
 CONFIG_IDF_TARGET="esp32"
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_4mb.csv"
-
-# Estas placas no tienen sensores: siempre van con la variante dummy.
-CONFIG_NEBULAEDGE_DUMMY_SENSORS=y
 
 # El ESP32 clásico no tiene IRAM suficiente para WiFi + BT + lwIP con sus
 # optimizaciones en IRAM (faltaban 4,7 KB): se dejan en flash.

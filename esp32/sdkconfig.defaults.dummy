@@ -1,8 +1,12 @@
-# Variante para placas ESP32-S3 genéricas sin sensores (pruebas de saturación).
-# Se compila encima de sdkconfig.defaults, en un directorio de build aparte:
+# Variante con datos dummy, para placas SIN sensores (pruebas de saturación).
+# Responde una sola pregunta, «lee sensores o no», y vale para cualquier chip:
+# se compila encima de sdkconfig.defaults (y del sdkconfig.defaults.<target>
+# que ESP-IDF carga solo), en un directorio de build aparte:
 #
-#   idf.py -B build_dummy -D SDKCONFIG=build_dummy/sdkconfig \
-#          -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.dummy" build
+#   ESP32-S3 sin sensores:
+#     idf.py -B build_dummy -D SDKCONFIG=build_dummy/sdkconfig \
+#            -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.dummy" build
+#   ESP-WROOM-32 sin sensores: ver sdkconfig.defaults.esp32.
 #
 # Ver main/Kconfig.projbuild.
 CONFIG_NEBULAEDGE_DUMMY_SENSORS=y
