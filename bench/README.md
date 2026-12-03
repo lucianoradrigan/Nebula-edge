@@ -16,7 +16,7 @@ las placas.
 | `flash_lote.sh` | Flashea y verifica todas las placas conectadas por USB, con `build` (IM-V2), `build_dummy` (genéricas S3) o `--chip esp32` (genéricas WROOM-32), e imprime sus MAC Bluetooth |
 | `ap_sampler.sh` | Estado del AP cada 2 s para todas las estaciones: RSSI, retransmisiones y cuántas hay asociadas |
 | `export.sh` | Exporta un rango de tiempo: `data_1`, `data_2`, `log`, log del servidor (con marcas de tiempo) y `pg_stat_statements` |
-| `analisis.py` | Resumen por corrida, placa y flujo: pérdida, latencia, jitter, tasa, transición, RSSI y `t_switch` descompuesto. Con `--reps`, mediana e IQR entre repeticiones |
+| `analisis.py` | Resumen por corrida, placa y flujo: pérdida, paquetes atrasados, latencia, jitter, tasa, transición, RSSI y `t_switch` descompuesto; en los cambios, la pausa en el nodo y los paquetes descartados; en las fallas, la recuperación por placa; con deep sleep, ciclo, tiempo despierto y arranque. Escribe `memoria.csv` con la memoria libre de las placas con log serie. Con `--reps`, mediana e IQR entre repeticiones |
 | `serial_log_quiet.py` | Logger serie que no resetea la placa (no toca DTR/RTS) y se reconecta si el puerto cae |
 
 ## Puesta en marcha

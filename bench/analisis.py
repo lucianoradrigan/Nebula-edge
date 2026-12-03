@@ -11,17 +11,52 @@ export/ (data_1.csv.gz, data_2.csv.gz, server.log.gz).
 Por corrida (par INICIO/FIN de runner.log), placa y flujo, sobre el régimen
 (desde REGIMEN, o INICIO + 3 min si no hay marca, hasta FIN):
   perdidos    saltos de seq (un seq que baja corta el tramo: es un reinicio)
+  atrasados   paquetes que llegan más de ATRASO_S por sobre la latencia típica
+              de la placa (time_server - time_sent): se cuentan y se excluyen
+              del resto, para que su seq viejo no se lea como un reinicio
   latencia    time_server - time_sent, relativa al mínimo de la placa en la
               corrida: cancela el desfase del reloj (ver §6.6). Mediana y p95, ms
-  jitter      variación entre paquetes consecutivos de esa latencia (estilo
-              RFC 3550): media y p95 de |L[i] - L[i-1]|, ms
+  jitter      variación de la latencia entre paquetes consecutivos: media y p95
+              de |L[i] - L[i-1]|, ms. NO es el estimador suavizado de RFC 3550
+              (J += (|D| - J)/16): es la diferencia simple, sin suavizar
   tasa        paquetes/s recibidos en el régimen
   transición  s desde INICIO hasta el primer paquete con la versión nueva
   rssi        media de "signal" del AP para esa placa (MAC WiFi = Bluetooth - 2)
-En las corridas E5 además descompone el cambio con el log del servidor:
+En las corridas con cambio de config además descompone el cambio con el log
+del servidor (mediana entre placas):
   t_push      cambio en la base -> "Cambio de protocolo" (detección y empuje)
   t_ack       empuje -> "ACK ... recibido"
   t_reapertura ACK -> primer paquete con la versión nueva
+y lo mide en el nodo, con los paquetes (fuera del régimen):
+  pausa_nodo  time_sent del último paquete con la versión vieja -> time_sent
+              del primero con la nueva, s (reloj de la placa; mediana entre
+              placas). Con deep sleep incluye el sueño. Solo si el último
+              paquete viejo es de menos de PAUSA_MAX_S antes del cambio
+  perdidos_cambio  saltos de seq entre esos dos paquetes, sumados entre placas:
+              lo que se descartó al vaciar la cola en el cambio. seq sigue al
+              cambiar de protocolo; si baja, es un reinicio (reinicios_cambio)
+En las corridas con EVENTO/EVENTO_FIN (fallas, E7), por placa:
+  recup       EVENTO_FIN (servicio o AP de vuelta) -> primer paquete recibido
+              después, s. recup_med_s y recup_max_s entre placas
+  sin_recuperar  placas sin ningún paquete entre EVENTO_FIN y FIN
+  hueco_max   mayor silencio entre paquetes consecutivos de la placa desde
+              30 s antes de EVENTO hasta FIN, s (incluye la falla). Máximo
+              entre placas
+En las corridas con deep sleep, por placa, sobre el régimen:
+  ciclos      ciclos de despertar completos vistos (un ciclo empieza tras un
+              silencio de más de la mitad del sueño)
+  ciclo_s     mediana entre comienzos de ciclos consecutivos, s
+  despierto_s mediana de primer -> último paquete de cada ciclo, s: el tiempo
+              despierto CON datos; no incluye arranque, conexión ni el cierre
+  arranque_s  ciclo_s - sleep - despierto_s: arranque, conexión y cierre
+Memoria del nodo (solo placas con log serie, serie_*.log): memoria.csv/.txt
+con los reportes "MEM [..] libre= mayor= minimo=" (cada 60 s en régimen):
+muestras, libre mínima, mediana y final, bloque mayor mínimo, mínimo histórico
+(minimo) y pendiente de "libre" en B/h por mínimos cuadrados. La memoria libre
+depende del protocolo activo: la pendiente solo dice algo sobre fugas en un
+bloque con el mismo protocolo todo el tiempo (estabilidad, E10).
+Las corridas sin régimen (los pasos de E5, de 3 min) salen igual, con
+recibidos en 0 y solo las métricas del cambio.
 """
 import collections
 import csv
@@ -33,6 +68,7 @@ import sys
 from datetime import datetime, timezone
 
 MARGEN_S = 180
+PAUSA_MAX_S = 600   # pausa_nodo: el último paquete viejo debe ser de hasta 10 min antes
 
 
 # ------------------------------------------------------------------ lectura
@@ -125,9 +161,22 @@ def med(xs):
     return st.median(xs) if xs else None
 
 
+ATRASO_S = 60   # un paquete que llega más de esto por sobre la latencia típica es "atrasado"
+
+
 def flujo(rows, t0, t1, ver_min):
     """Métricas de un flujo de una placa en [t0, t1)."""
     reg = [r for r in rows if t0 <= r[0] < t1 and r[3] >= ver_min]
+    # Paquetes atrasados: llegan mucho después de enviados (el broker MQTT
+    # entregó uno de 4 h antes al reconectar, 02-12). Su seq viejo se leería
+    # como un reinicio; se cuentan aparte y se sacan de las demás métricas.
+    lat_cruda = [r[0] - r[1] for r in reg if r[1]]
+    atrasados = 0
+    if lat_cruda:
+        tipica = med(lat_cruda)
+        n0 = len(reg)
+        reg = [r for r in reg if not (r[1] and r[0] - r[1] > tipica + ATRASO_S)]
+        atrasados = n0 - len(reg)
     seqs = [r[2] for r in reg]
     perdidos, reinicios, tramo = 0, 0, []
     for s in seqs + [None]:
@@ -145,6 +194,7 @@ def flujo(rows, t0, t1, ver_min):
     jit = [abs(b - a) for a, b in zip(rel, rel[1:])]
     dur = max(t1 - t0, 1)
     return dict(recibidos=len(set(seqs)), perdidos=perdidos, duplicados=len(seqs) - len(set(seqs)),
+                atrasados=atrasados,
                 reinicios=reinicios, lat_med=med(rel), lat_p95=p95(rel),
                 jit_media=(sum(jit) / len(jit)) if jit else None, jit_p95=p95(jit),
                 tasa=len(seqs) / dur)
@@ -165,11 +215,115 @@ def descomponer_cambio(run, d1, server_log):
     return out
 
 
+def cambio_en_nodo(run, data):
+    """pausa_nodo, perdidos_cambio y reinicios_cambio por placa (ver docstring)."""
+    out = {}
+    for dev, (ver, t_cfg) in run["versions"].items():
+        rows = data.get(dev, [])
+        i_new = next((i for i, r in enumerate(rows) if r[0] >= run["start"] and r[3] >= ver), None)
+        if i_new is None:
+            continue
+        # El de mayor seq y no el último en llegar: un paquete retrasado (MQTT
+        # entregó uno de 4 h antes al reconectar, 02-12) no es el último que
+        # la placa mandó con la versión vieja.
+        viejos = [r for r in rows[:i_new] if r[3] < ver and r[0] >= run["start"] - PAUSA_MAX_S]
+        if not viejos:
+            continue
+        old, new = max(viejos, key=lambda r: r[2]), rows[i_new]
+        t_old = old[1] if old[1] else old[0]
+        t_new = new[1] if new[1] else new[0]
+        out[dev] = dict(pausa=t_new - t_old,
+                        perdidos=(new[2] - old[2] - 1) if new[2] > old[2] else 0,
+                        reinicio=1 if new[2] <= old[2] else 0)
+    return out
+
+
+def recuperacion(run, data, devs):
+    """recup y hueco por placa para una corrida con EVENTO/EVENTO_FIN (ver docstring)."""
+    ev = next((t for t, k, _ in run["eventos"] if k == "EVENTO"), None)
+    fin = next((t for t, k, _ in run["eventos"] if k == "EVENTO_FIN"), None)
+    if ev is None or fin is None:
+        return {}
+    out = {}
+    for dev in devs:
+        ts = [r[0] for r in data.get(dev, []) if ev - 30 <= r[0] < run["end"]]
+        first = next((t for t in ts if t >= fin), None)
+        gaps = [b - a for a, b in zip(ts, ts[1:])]
+        if ts and not first:
+            gaps.append(run["end"] - ts[-1])
+        out[dev] = dict(recup=(first - fin) if first else None,
+                        hueco=max(gaps) if gaps else None)
+    return out
+
+
+def ciclos_sueno(rows, t0, t1, ver_min, sleep_s):
+    """ciclos, ciclo y despierto de una placa con deep sleep (ver docstring)."""
+    ts = [r[0] for r in rows if t0 <= r[0] < t1 and r[3] >= ver_min]
+    if len(ts) < 2 or sleep_s <= 0:
+        return None
+    umbral = max(sleep_s / 2, 3)
+    ciclos, cur = [], [ts[0]]
+    for a, b in zip(ts, ts[1:]):
+        if b - a > umbral:
+            ciclos.append(cur)
+            cur = []
+        cur.append(b)
+    ciclos.append(cur)
+    # El primero y el último pueden estar cortados por los bordes del régimen.
+    completos = ciclos[1:-1]
+    if not completos:
+        return None
+    inicios = [c[0] for c in completos]
+    return dict(ciclos=len(completos),
+                ciclo=med([b - a for a, b in zip(inicios, inicios[1:])]),
+                despierto=med([c[-1] - c[0] for c in completos]))
+
+
+def memoria(d):
+    """memoria.csv/.txt con los reportes MEM de cada serie_*.log del bloque."""
+    pat = re.compile(r"^(\d\d):(\d\d):(\d\d) .*MEM \[([^\]]+)\] libre=(\d+) B\s+mayor=(\d+) B\s+minimo=(\d+) B")
+    filas = []
+    for nombre in sorted(os.listdir(d)):
+        if not (nombre.startswith("serie_") and nombre.endswith(".log")):
+            continue
+        muestras, dia, prev = [], 0, None
+        for line in open(os.path.join(d, nombre), encoding="utf-8", errors="replace"):
+            m = pat.match(line)
+            if not m:
+                continue
+            t = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
+            if prev is not None and t < prev - 3600:
+                dia += 86400                    # el log solo trae la hora: pasó la medianoche
+            prev = t
+            muestras.append((t + dia, m[4], int(m[5]), int(m[6]), int(m[7])))
+        if not muestras:
+            continue
+        reg = [x for x in muestras if x[1] == "regimen"] or muestras
+        libre = [x[2] for x in reg]
+        pend = None
+        if len(reg) >= 3:
+            tm = st.mean(x[0] for x in reg)
+            lm = st.mean(libre)
+            den = sum((x[0] - tm) ** 2 for x in reg)
+            if den:
+                pend = sum((x[0] - tm) * (x[2] - lm) for x in reg) / den * 3600
+        filas.append(dict(serie=nombre[6:-4], muestras=len(muestras), muestras_regimen=len(reg),
+                          horas=round((reg[-1][0] - reg[0][0]) / 3600, 2),
+                          libre_min_B=min(libre), libre_mediana_B=med(libre), libre_final_B=libre[-1],
+                          mayor_min_B=min(x[3] for x in reg), minimo_historico_B=min(x[4] for x in muestras),
+                          pendiente_B_h=round(pend, 1) if pend is not None else None))
+    if filas:
+        escribir(d, filas, "memoria")
+    return filas
+
+
 # ------------------------------------------------------------------- bloque
 COLS = ["corrida", "proto", "sleep", "window", "interval", "n_config", "n_placas", "flujo",
-        "recibidos", "perdidos", "perdida_pct", "duplicados", "reinicios",
+        "recibidos", "perdidos", "perdida_pct", "duplicados", "atrasados", "reinicios",
         "lat_med_ms", "lat_p95_ms", "jit_media_ms", "jit_p95_ms", "tasa_pkt_s",
-        "transicion_s", "rssi_dbm", "tx_retries", "t_push_s", "t_ack_s", "t_reapertura_s", "t_total_s"]
+        "transicion_s", "rssi_dbm", "tx_retries", "t_push_s", "t_ack_s", "t_reapertura_s", "t_total_s",
+        "pausa_nodo_s", "perdidos_cambio", "reinicios_cambio", "recup_med_s", "recup_max_s",
+        "sin_recuperar", "hueco_max_s", "ciclos", "ciclo_s", "despierto_s", "arranque_s"]
 
 
 def analizar_bloque(d):
@@ -191,7 +345,8 @@ def analizar_bloque(d):
                 m = flujo(rows, t0, t1, ver)
                 if m["recibidos"]:
                     por_placa[dev] = m
-            if not por_placa:
+            nodo = cambio_en_nodo(run, data) if run["versions"] else {}
+            if not por_placa and not nodo:
                 continue
             rec = sum(m["recibidos"] for m in por_placa.values())
             per = sum(m["perdidos"] for m in por_placa.values())
@@ -208,18 +363,41 @@ def analizar_bloque(d):
                     retr.append(muestras[-1][1] - muestras[0][1])
             vals = lambda k: [m[k] for m in por_placa.values() if m[k] is not None]
             cv = lambda k: [c[k] for c in cambio.values() if c[k] is not None]
+            recu = recuperacion(run, data, set(run["versions"]) or set(por_placa))
+            recs = [r["recup"] for r in recu.values() if r["recup"] is not None]
+            huecos = [r["hueco"] for r in recu.values() if r["hueco"] is not None]
+            sl = float(p.get("sleep") or 0)
+            cic = {}
+            if sl > 0:
+                for dev in por_placa:
+                    c = ciclos_sueno(data[dev], t0, t1, run["versions"].get(dev, (0, 0))[0], sl)
+                    if c:
+                        cic[dev] = c
+            cc = lambda k: [c[k] for c in cic.values() if c[k] is not None]
             filas.append(dict(
                 corrida=run["name"], proto=p.get("proto"), sleep=p.get("sleep"), window=p.get("window"),
-                interval=p.get("interval"), n_config=p.get("n"), n_placas=len(por_placa), flujo=nombre,
+                interval=p.get("interval"), n_config=p.get("n"), n_placas=len(por_placa or nodo), flujo=nombre,
                 recibidos=rec, perdidos=per, perdida_pct=round(100 * per / (rec + per), 3) if rec + per else 0,
-                duplicados=sum(vals("duplicados")), reinicios=sum(vals("reinicios")),
+                duplicados=sum(vals("duplicados")), atrasados=sum(vals("atrasados")),
+                reinicios=sum(vals("reinicios")),
                 lat_med_ms=med(vals("lat_med")), lat_p95_ms=med(vals("lat_p95")),
                 jit_media_ms=med(vals("jit_media")), jit_p95_ms=med(vals("jit_p95")),
                 tasa_pkt_s=round(sum(vals("tasa")), 3), transicion_s=med(trans),
                 rssi_dbm=round(st.mean(rssi), 1) if rssi else None, tx_retries=sum(retr) if retr else None,
                 t_push_s=med(cv("t_push")), t_ack_s=med(cv("t_ack")),
-                t_reapertura_s=med(cv("t_reapertura")), t_total_s=med(cv("t_total"))))
+                t_reapertura_s=med(cv("t_reapertura")), t_total_s=med(cv("t_total")),
+                pausa_nodo_s=med([n["pausa"] for n in nodo.values()]),
+                perdidos_cambio=sum(n["perdidos"] for n in nodo.values()) if nodo else None,
+                reinicios_cambio=sum(n["reinicio"] for n in nodo.values()) if nodo else None,
+                recup_med_s=med(recs), recup_max_s=max(recs) if recs else None,
+                sin_recuperar=sum(1 for r in recu.values() if r["recup"] is None) if recu else None,
+                hueco_max_s=max(huecos) if huecos else None,
+                ciclos=sum(cc("ciclos")) if cic else None, ciclo_s=med(cc("ciclo")),
+                despierto_s=med(cc("despierto")),
+                arranque_s=(med(cc("ciclo")) - sl - med(cc("despierto")))
+                if cc("ciclo") and cc("despierto") else None))
     escribir(d, filas)
+    memoria(d)
     return filas
 
 
@@ -243,7 +421,9 @@ def escribir(d, filas, nombre="resumen"):
 
 # ------------------------------------------------------------- repeticiones
 NUM = ["recibidos", "perdidos", "perdida_pct", "lat_med_ms", "lat_p95_ms", "jit_media_ms", "jit_p95_ms",
-       "tasa_pkt_s", "transicion_s", "rssi_dbm", "t_push_s", "t_ack_s", "t_reapertura_s", "t_total_s"]
+       "tasa_pkt_s", "transicion_s", "rssi_dbm", "t_push_s", "t_ack_s", "t_reapertura_s", "t_total_s",
+       "pausa_nodo_s", "perdidos_cambio", "recup_med_s", "recup_max_s", "hueco_max_s",
+       "ciclo_s", "despierto_s", "arranque_s"]
 
 
 def entre_repeticiones(dirs):
