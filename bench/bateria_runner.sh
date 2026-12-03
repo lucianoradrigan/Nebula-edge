@@ -66,11 +66,17 @@ run() {        # NOMBRE PROTO SLEEP WINDOW INTERVAL MINUTOS MAC...
 }
 # Deja placas durmiendo SEGUNDOS, para que no participen: es como apagarlas
 # sin desenchufarlas. Al despertar toman la config que haya en la base.
+#
+# Ventana de 10 paquetes, no de 2: al despertar la placa tarda ~4 s en tener
+# IP y con 2 paquetes quedaba alcanzable ~1 s. El servidor reenvía la config
+# cada 2 s, así que tomarla era suerte: el 03-12 una placa la perdió y durmió
+# otro período entero. Con 10 queda alcanzable ~9 s (4 reenvíos).
+ESTACIONA_VENTANA=10
 estacionar() { # SEGUNDOS MAC...
   local s=$1; shift
   [ $# -gt 0 ] || return
   log "ESTACIONA $s s: $*"
-  cfg 1 "$s" 2 1 "$@"
+  cfg 1 "$s" "$ESTACIONA_VENTANA" 1 "$@"
 }
 
 # ----------------------------------------------------------- instrumentación
