@@ -28,10 +28,14 @@ del servidor (mediana entre placas):
   t_ack       empuje -> "ACK ... recibido"
   t_reapertura ACK -> primer paquete con la versión nueva
 y lo mide en el nodo, con los paquetes (fuera del régimen):
-  pausa_nodo  time_sent del último paquete con la versión vieja -> time_sent
-              del primero con la nueva, s (reloj de la placa; mediana entre
-              placas). Con deep sleep incluye el sueño. Solo si el último
-              paquete viejo es de menos de PAUSA_MAX_S antes del cambio
+  pausa_nodo  llegada al servidor del último paquete con la versión vieja ->
+              llegada del primero con la nueva, s (mediana entre placas). Se
+              mide con time_server y no con time_sent: el cambio resincroniza
+              el reloj de la placa, y tras un sueño largo ese salto daba pausas
+              negativas (-86 s en el ensayo de E7 del 03-12). La diferencia de
+              red entre ambos paquetes es de ms. Con deep sleep incluye el
+              sueño. Solo si el último paquete viejo es de menos de
+              PAUSA_MAX_S antes del cambio
   perdidos_cambio  saltos de seq entre esos dos paquetes, sumados entre placas:
               lo que se descartó al vaciar la cola en el cambio. seq sigue al
               cambiar de protocolo; si baja, es un reinicio (reinicios_cambio)
@@ -285,8 +289,7 @@ def cambio_en_nodo(run, data):
         if not viejos:
             continue
         old, new = max(viejos, key=lambda r: r[2]), rows[i_new]
-        t_old = old[1] if old[1] else old[0]
-        t_new = new[1] if new[1] else new[0]
+        t_old, t_new = old[0], new[0]       # time_server: no salta (ver docstring)
         out[dev] = dict(pausa=t_new - t_old,
                         perdidos=(new[2] - old[2] - 1) if new[2] > old[2] else 0,
                         reinicio=1 if new[2] <= old[2] else 0)
