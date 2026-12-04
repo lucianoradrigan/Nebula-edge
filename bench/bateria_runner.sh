@@ -10,7 +10,9 @@
 #   runner.log    una línea por evento: "epoch INICIO nombre proto=.. sleep=.. window=.. interval=.. n=.. regimen_min=..",
 #                 las líneas de cfg_set (una por placa) y "epoch FIN nombre"
 #   ap.log        estado del AP cada 2 s (ap_sampler.sh): RSSI, retransmisiones, estaciones
-#   salud.log     una línea por minuto: temperatura, throttling, carga, estaciones, errores, contenedores
+#   salud.log     una línea por minuto: temperatura, throttling, carga, CPU de la Pi (total y
+#                 núcleo más cargado), memoria usada y RSS de server/db/mqtt, estaciones,
+#                 errores y CPU por contenedor (docker stats: 100 % = un núcleo)
 #   serie_*.log   log serie de las placas por USB a la Pi
 #   pg_*.csv      pg_stat_statements al final de cada corrida
 #   export/       data_1, data_2, log y log del servidor del bloque entero (export.sh)
@@ -88,14 +90,42 @@ loggers_on() { # SEGUNDOS
 }
 loggers_off() { pkill -f "^python3 $HERE/serial_log_quiet.py"; sleep 1; }
 sampler_on() { setsid "$HERE/ap_sampler.sh" "$D/ap.log" 200000 "$D/done" > /dev/null 2>&1 < /dev/null & }
+# Uso de CPU de la Pi entre dos llamadas, desde /proc/stat: deja en CPU_TXT
+# "cpu_total=% cpu_max_nucleo=%" (100 % = toda la Pi y un núcleo entero,
+# respectivamente). La primera llamada solo toma la muestra de referencia.
+CPU_PREV=""
+cpu_uso() {
+  local now
+  now=$(LC_ALL=C awk '/^cpu/{b=$2+$3+$4+$7+$8+$9; print $1, b, b+$5+$6}' /proc/stat)
+  CPU_TXT=""
+  if [ -n "$CPU_PREV" ]; then
+    CPU_TXT=$(LC_ALL=C awk -v prev="$CPU_PREV" 'BEGIN{n=split(prev,L,"\n"); for(i=1;i<=n;i++){split(L[i],f," "); pb[f[1]]=f[2]; pt[f[1]]=f[3]}}
+      {db=$2-pb[$1]; dt=$3-pt[$1]; u=(dt>0)?100*db/dt:0; if($1=="cpu") tot=u; else if(u>mx) mx=u}
+      END{printf "cpu_total=%.1f cpu_max_nucleo=%.1f", tot, mx}' <<< "$now")
+  fi
+  CPU_PREV=$now
+}
+# Memoria: la usada en la Pi (MemTotal - MemAvailable) y la RSS de los
+# procesos de cada contenedor. docker stats no sirve para esto: en la Pi da
+# "0B / 0B" porque el kernel no tiene activado el cgroup de memoria.
+mem_uso() {
+  local c kb
+  printf "mem_usada_mb=%s" "$(LC_ALL=C awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{printf "%d", (t-a)/1024}' /proc/meminfo)"
+  for c in server db mqtt; do
+    kb=$(docker top "nebulaedge_$c" -o pid,rss 2>/dev/null | awk 'NR>1{s+=$2} END{print s+0}')
+    printf " rss_%s_kb=%s" "$c" "$kb"
+  done
+}
 salud() {      # una línea por minuto hasta que exista done
+  cpu_uso
   while [ ! -f "$D/done" ]; do
     s=$(docker stats --no-stream --format "{{.Name}}={{.CPUPerc}},{{.MemUsage}}" 2>/dev/null | tr '\n' ' ')
     t=$(vcgencmd measure_temp | cut -d= -f2); th=$(vcgencmd get_throttled | cut -d= -f2)
     st=$(/usr/sbin/iw dev wlan0 station dump 2>/dev/null | grep -c ^Station)
     er=$(docker logs --since 60s nebulaedge_server 2>&1 | grep -ciE "error|falló|excepci|traceback")
     fm=$(psql_q "SELECT count(*) FROM nebulaedge_schema.data_1 WHERE time_server > now() AT TIME ZONE 'UTC' - interval '1 min'")
-    echo "$(date +%s) temp=$t throttled=$th load=$(cut -d' ' -f1 /proc/loadavg) estaciones=$st errores_log=$er data_1_min=$fm $s" >> "$D/salud.log"
+    cpu_uso; mu=$(mem_uso)
+    echo "$(date +%s) temp=$t throttled=$th load=$(cut -d' ' -f1 /proc/loadavg) $CPU_TXT $mu estaciones=$st errores_log=$er data_1_min=$fm $s" >> "$D/salud.log"
     sleep 60
   done
 }

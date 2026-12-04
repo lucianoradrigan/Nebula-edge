@@ -49,6 +49,18 @@ En las corridas con deep sleep, por placa, sobre el régimen:
   despierto_s mediana de primer -> último paquete de cada ciclo, s: el tiempo
               despierto CON datos; no incluye arranque, conexión ni el cierre
   arranque_s  ciclo_s - sleep - despierto_s: arranque, conexión y cierre
+Recursos del servidor (salud.log, una muestra por minuto), sobre el régimen:
+  pi_cpu_med/max    CPU de la Pi entera, % (100 = los 4 núcleos), mediana y máximo
+  nucleo_max        el núcleo más cargado en el peor minuto, % (un proceso de
+                    Python usa un solo núcleo: si este llega a ~100, ese es el techo)
+  srv_cpu_med/max   CPU del contenedor del servidor (docker stats, 100 = un núcleo)
+  db_cpu_med, mqtt_cpu_med  lo mismo para Postgres y Mosquitto
+  srv_rss_max_mb, db_rss_max_mb  memoria residente máxima de server y db
+  mem_pi_max_mb     memoria usada de la Pi, máxima
+  temp_max          temperatura máxima de la CPU de la Pi, °C
+  freno             1 si en algún minuto la Pi estaba frenada (throttled & 0xF)
+Los salud.log anteriores al 03-12 no traen CPU de la Pi ni memoria: esas
+columnas quedan vacías.
 Memoria del nodo (solo placas con log serie, serie_*.log): memoria.csv/.txt
 con los reportes "MEM [..] libre= mayor= minimo=" (cada 60 s en régimen):
 muestras, libre mínima, mediana y final, bloque mayor mínimo, mínimo histórico
@@ -149,6 +161,49 @@ def leer_server_log(path):
                 t = datetime.strptime(m[1][:26], "%Y-%m-%dT%H:%M:%S.%f").replace(tzinfo=timezone.utc)
                 out.append((t.timestamp(), m[2]))
     return out
+
+
+def leer_salud(path):
+    """[(epoch, {campo: valor})] de salud.log; la CPU por contenedor va como cpu_<nombre>."""
+    out = []
+    if not os.path.exists(path):
+        return out
+    for line in open(path, encoding="utf-8", errors="replace"):
+        m = re.match(r"(\d+) (.*)", line)
+        if not m:
+            continue
+        kv = {}
+        for k, v in re.findall(r"(\w+)=([-\w.']+)", m[2]):
+            if k == "temp":
+                kv[k] = float(v.rstrip("'C"))
+            elif k == "throttled":
+                kv[k] = int(v, 16)
+            else:
+                try:
+                    kv[k] = float(v)
+                except ValueError:
+                    pass
+        for name, cpu in re.findall(r"nebulaedge_(\w+)=([\d.]+)%", m[2]):
+            kv["cpu_" + name] = float(cpu)
+        out.append((int(m[1]), kv))
+    return out
+
+
+def recursos(salud, t0, t1):
+    """Recursos del servidor en [t0, t1) (ver docstring)."""
+    mu = [kv for t, kv in salud if t0 <= t < t1]
+    if not mu:
+        return {}
+    col = lambda k: [kv[k] for kv in mu if k in kv]
+    mx = lambda k: max(col(k)) if col(k) else None
+    kb_mb = lambda v: round(v / 1024, 1) if v is not None else None
+    return dict(pi_cpu_med=med(col("cpu_total")), pi_cpu_max=mx("cpu_total"),
+                nucleo_max=mx("cpu_max_nucleo"),
+                srv_cpu_med=med(col("cpu_server")), srv_cpu_max=mx("cpu_server"),
+                db_cpu_med=med(col("cpu_db")), mqtt_cpu_med=med(col("cpu_mqtt")),
+                srv_rss_max_mb=kb_mb(mx("rss_server_kb")), db_rss_max_mb=kb_mb(mx("rss_db_kb")),
+                mem_pi_max_mb=mx("mem_usada_mb"), temp_max=mx("temp"),
+                freno=1 if any(v & 0xF for v in col("throttled")) else 0)
 
 
 # ----------------------------------------------------------------- métricas
@@ -324,6 +379,9 @@ COLS = ["corrida", "proto", "sleep", "window", "interval", "n_config", "n_placas
         "transicion_s", "rssi_dbm", "tx_retries", "t_push_s", "t_ack_s", "t_reapertura_s", "t_total_s",
         "pausa_nodo_s", "perdidos_cambio", "reinicios_cambio", "recup_med_s", "recup_max_s",
         "sin_recuperar", "hueco_max_s", "ciclos", "ciclo_s", "despierto_s", "arranque_s"]
+RECURSOS = ["pi_cpu_med", "pi_cpu_max", "nucleo_max", "srv_cpu_med", "srv_cpu_max", "db_cpu_med",
+            "mqtt_cpu_med", "srv_rss_max_mb", "db_rss_max_mb", "mem_pi_max_mb", "temp_max", "freno"]
+COLS += RECURSOS
 
 
 def analizar_bloque(d):
@@ -332,6 +390,7 @@ def analizar_bloque(d):
     d1, d2 = leer_datos(os.path.join(ex, "data_1.csv.gz")), leer_datos(os.path.join(ex, "data_2.csv.gz"))
     ap = leer_ap(os.path.join(d, "ap.log"))
     slog = leer_server_log(os.path.join(ex, "server.log.gz"))
+    salud = leer_salud(os.path.join(d, "salud.log"))
     filas = []
     for run in runs:
         t0 = run["regimen"] or run["start"] + MARGEN_S
@@ -374,6 +433,7 @@ def analizar_bloque(d):
                     if c:
                         cic[dev] = c
             cc = lambda k: [c[k] for c in cic.values() if c[k] is not None]
+            rc = recursos(salud, t0, t1)
             filas.append(dict(
                 corrida=run["name"], proto=p.get("proto"), sleep=p.get("sleep"), window=p.get("window"),
                 interval=p.get("interval"), n_config=p.get("n"), n_placas=len(por_placa or nodo), flujo=nombre,
@@ -395,7 +455,8 @@ def analizar_bloque(d):
                 ciclos=sum(cc("ciclos")) if cic else None, ciclo_s=med(cc("ciclo")),
                 despierto_s=med(cc("despierto")),
                 arranque_s=(med(cc("ciclo")) - sl - med(cc("despierto")))
-                if cc("ciclo") and cc("despierto") else None))
+                if cc("ciclo") and cc("despierto") else None,
+                **{k: rc.get(k) for k in RECURSOS}))
     escribir(d, filas)
     memoria(d)
     return filas
@@ -423,7 +484,9 @@ def escribir(d, filas, nombre="resumen"):
 NUM = ["recibidos", "perdidos", "perdida_pct", "lat_med_ms", "lat_p95_ms", "jit_media_ms", "jit_p95_ms",
        "tasa_pkt_s", "transicion_s", "rssi_dbm", "t_push_s", "t_ack_s", "t_reapertura_s", "t_total_s",
        "pausa_nodo_s", "perdidos_cambio", "recup_med_s", "recup_max_s", "hueco_max_s",
-       "ciclo_s", "despierto_s", "arranque_s"]
+       "ciclo_s", "despierto_s", "arranque_s",
+       "pi_cpu_med", "pi_cpu_max", "nucleo_max", "srv_cpu_med", "srv_cpu_max", "db_cpu_med",
+       "srv_rss_max_mb", "temp_max"]
 
 
 def entre_repeticiones(dirs):
