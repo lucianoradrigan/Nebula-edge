@@ -65,6 +65,17 @@ Recursos del servidor (salud.log, una muestra por minuto), sobre el régimen:
   freno             1 si en algún minuto la Pi estaba frenada (throttled & 0xF)
 Los salud.log anteriores al 03-12 no traen CPU de la Pi ni memoria: esas
 columnas quedan vacías.
+Energía (bloque energia, si existe energia.csv con los mAh anotados):
+  ma_prom        corriente promedio de la placa en el régimen: (mah_fin -
+                 mah_inicio) / horas entre hora_inicio y hora_fin, mA
+  potencia_w     ma_prom x voltios (los del medidor; 5,0 si no se anotaron), W
+  mj_por_paquete energía del régimen / paquetes enviados (Data_1 + Data_2,
+                 recibidos + perdidos), mJ
+  horas_lipo     duración con una LiPo de referencia de 1400 mAh a 3,7 V
+                 (5,18 Wh, como De La Fuente et al. 2025), sin contar la
+                 eficiencia del regulador: 5,18 / potencia_w, h
+  Es la placa completa a 5 V (reguladores, LED, sensores), no el chip solo,
+  y el medidor cuenta de a 1 mAh.
 Memoria del nodo (solo placas con log serie, serie_*.log): memoria.csv/.txt
 con los reportes "MEM [..] libre= mayor= minimo=" (cada 60 s en régimen):
 muestras, libre mínima, mediana y final, bloque mayor mínimo, mínimo histórico
@@ -208,6 +219,41 @@ def recursos(salud, t0, t1):
                 srv_rss_max_mb=kb_mb(mx("rss_server_kb")), db_rss_max_mb=kb_mb(mx("rss_db_kb")),
                 mem_pi_max_mb=mx("mem_usada_mb"), temp_max=mx("temp"),
                 freno=1 if any(v & 0xF for v in col("throttled")) else 0)
+
+
+LIPO_WH = 1.4 * 3.7     # LiPo de referencia: 1400 mAh a 3,7 V
+
+
+def leer_energia(path):
+    """{corrida: (mah_inicio, mah_fin, voltios, hora_inicio, hora_fin)} de energia.csv anotado."""
+    out = {}
+    if not os.path.exists(path):
+        return out
+    for r in csv.DictReader(open(path, encoding="utf-8")):
+        try:
+            out[r["corrida"]] = (float(r["mah_inicio"].replace(",", ".")),
+                                 float(r["mah_fin"].replace(",", ".")),
+                                 float((r.get("voltios") or "5.0").replace(",", ".")),
+                                 r["hora_inicio"], r["hora_fin"])
+        except (ValueError, KeyError):
+            continue                    # fila sin anotar
+    return out
+
+
+def energia(lect, paquetes):
+    """ma_prom, potencia_w, mj_por_paquete y horas_lipo de una corrida (ver docstring)."""
+    if not lect:
+        return {}
+    ini, fin, v, h0, h1 = lect
+    seg = lambda h: sum(int(x) * m for x, m in zip(h.split(":"), (3600, 60, 1)))
+    dur = (seg(h1) - seg(h0)) % 86400
+    if dur <= 0 or fin < ini:
+        return {}
+    ma = (fin - ini) / (dur / 3600)
+    w = ma / 1000 * v
+    return dict(ma_prom=round(ma, 1), potencia_w=round(w, 3),
+                mj_por_paquete=round(w * dur * 1000 / paquetes, 2) if paquetes else None,
+                horas_lipo=round(LIPO_WH / w, 1) if w else None)
 
 
 # ----------------------------------------------------------------- métricas
@@ -384,7 +430,8 @@ COLS = ["corrida", "proto", "sleep", "window", "interval", "n_config", "n_placas
         "sin_recuperar", "hueco_max_s", "ciclos", "ciclo_s", "despierto_s", "arranque_s"]
 RECURSOS = ["pi_cpu_med", "pi_cpu_max", "nucleo_max", "srv_cpu_med", "srv_cpu_max", "db_cpu_med",
             "mqtt_cpu_med", "srv_rss_max_mb", "db_rss_max_mb", "mem_pi_max_mb", "temp_max", "freno"]
-COLS += RECURSOS
+ENERGIA = ["ma_prom", "potencia_w", "mj_por_paquete", "horas_lipo"]
+COLS += RECURSOS + ENERGIA
 
 
 def analizar_bloque(d):
@@ -394,12 +441,22 @@ def analizar_bloque(d):
     ap = leer_ap(os.path.join(d, "ap.log"))
     slog = leer_server_log(os.path.join(ex, "server.log.gz"))
     salud = leer_salud(os.path.join(d, "salud.log"))
+    lecturas = leer_energia(os.path.join(d, "energia.csv"))
     filas = []
     for run in runs:
         t0 = run["regimen"] or run["start"] + MARGEN_S
         t1 = run["end"]
         p = run["params"]
         cambio = descomponer_cambio(run, d1, slog) if run["versions"] else {}
+        en = {}
+        if run["name"] in lecturas:
+            paq = 0
+            for data in (d1, d2):
+                for dev, rows in data.items():
+                    if dev in run["versions"]:
+                        m = flujo(rows, t0, t1, run["versions"][dev][0])
+                        paq += m["recibidos"] + m["perdidos"]
+            en = energia(lecturas[run["name"]], paq)
         for nombre, data in (("D1", d1), ("D2", d2)):
             por_placa = {}
             for dev, rows in data.items():
@@ -408,7 +465,7 @@ def analizar_bloque(d):
                 if m["recibidos"]:
                     por_placa[dev] = m
             nodo = cambio_en_nodo(run, data) if run["versions"] else {}
-            if not por_placa and not nodo:
+            if not por_placa and not nodo and not en:
                 continue
             rec = sum(m["recibidos"] for m in por_placa.values())
             per = sum(m["perdidos"] for m in por_placa.values())
@@ -459,7 +516,8 @@ def analizar_bloque(d):
                 despierto_s=med(cc("despierto")),
                 arranque_s=(med(cc("ciclo")) - sl - med(cc("despierto")))
                 if cc("ciclo") and cc("despierto") else None,
-                **{k: rc.get(k) for k in RECURSOS}))
+                **{k: rc.get(k) for k in RECURSOS},
+                **{k: en.get(k) for k in ENERGIA}))
     escribir(d, filas)
     memoria(d)
     return filas
@@ -489,7 +547,7 @@ NUM = ["recibidos", "perdidos", "perdida_pct", "lat_med_ms", "lat_p95_ms", "jit_
        "pausa_nodo_s", "perdidos_cambio", "recup_med_s", "recup_max_s", "hueco_max_s",
        "ciclo_s", "despierto_s", "arranque_s",
        "pi_cpu_med", "pi_cpu_max", "nucleo_max", "srv_cpu_med", "srv_cpu_max", "db_cpu_med",
-       "srv_rss_max_mb", "temp_max"]
+       "srv_rss_max_mb", "temp_max", "ma_prom", "potencia_w", "mj_por_paquete", "horas_lipo"]
 
 
 def entre_repeticiones(dirs):

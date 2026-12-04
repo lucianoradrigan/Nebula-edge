@@ -2,7 +2,8 @@
 # Batería oficial v2 (bitácora §9.2). Corre en la Pi, desde ~/Nebula-edge/bench.
 #
 # Uso: bateria_runner.sh DIRECTORIO BLOQUE [REP]
-#   BLOQUE: humo | apmax | E1 | E2 | E2ble | E3 | E5 | E5b | E6 | E7 | E10
+#   BLOQUE: humo | apmax | E1 | E2 | E2ble | E3 | E5 | E5b | E6 | E7 | E10 | energia
+#   energia necesita ENERGIA_PLACA=MAC (la placa alimentada por el medidor USB)
 #   REP:    número de repetición (solo para el nombre de las corridas; default 1)
 # Ejemplo: setsid nohup ./bateria_runner.sh ~/bench-logs/bateria/E1/rep1 E1 1 > /dev/null 2>&1 &
 #
@@ -261,6 +262,29 @@ bloque_E7() {      # fallas, sin deep sleep, todas las placas
   evento "E7_reset_udp_r$REP"   1 5 10 "reset_cercanas"
   evento "E7_ap30_udp_r$REP"    1 5 12 "ap_caido 30"
   evento "E7_ap120_udp_r$REP"   1 5 15 "ap_caido 120"
+}
+# Energía: una placa alimentada SOLO a través del medidor USB (KCX-017, mAh
+# acumulados en pantalla). Los mAh se leen a mano (foto o video del medidor) al
+# comienzo y al final de cada régimen; el bloque deja en energia.csv la hora de
+# cada lectura y las columnas para anotarlas. analisis.py calcula con eso la
+# corriente promedio, la potencia, la energía por paquete y la duración con
+# una LiPo de referencia. El sueño solo va al final: con 1500 s de sueño, la
+# placa no tomaría la config de la corrida siguiente a tiempo.
+energia_marca() { # NOMBRE: agrega a energia.csv las horas de REGIMEN y FIN de la corrida
+  local tr tf
+  tr=$(awk -v n="$1" '$2 == "REGIMEN" && $3 == n {print $1}' "$D/runner.log" | tail -1)
+  tf=$(awk -v n="$1" '$2 == "FIN" && $3 == n {print $1}' "$D/runner.log" | tail -1)
+  echo "$1,$(date -d @"$tr" +%T),$(date -d @"$tf" +%T),,,5.0" >> "$D/energia.csv"
+}
+bloque_energia() {
+  local P=${ENERGIA_PLACA:?falta ENERGIA_PLACA=MAC de la placa del medidor} p
+  echo "corrida,hora_inicio,hora_fin,mah_inicio,mah_fin,voltios" > "$D/energia.csv"
+  for p in "1 udp" "2 tcp" "0 mqtt" "3 ble"; do
+    set -- $p
+    run "EN_${2}_cont_r$REP" "$1" 0 20 1 15 "$P"; energia_marca "EN_${2}_cont_r$REP"
+    run "EN_${2}_ds_r$REP"   "$1" 30 10 1 20 "$P"; energia_marca "EN_${2}_ds_r$REP"
+  done
+  run "EN_sueno_r$REP" 1 1500 10 1 20 "$P"; energia_marca "EN_sueno_r$REP"
 }
 bloque_E10() {     # 24 h sin cambios: mezcla fija de protocolos
   log "INICIO E10_r$REP proto=mix sleep=0 window=20 interval=1 n=$NTOT regimen_min=1440"
