@@ -17,6 +17,15 @@ CONCURRENCIA
     avanzan en paralelo. `active_tasks` evita abrir dos sesiones para el mismo
     device y `last_connect_attempt` impone un cooldown entre reintentos.
 
+CONEXIONES QUE QUEDAN ABIERTAS AL REINICIAR EL SERVIDOR
+    La conexión BLE la sostiene BlueZ, no este proceso. Si el servidor muere o
+    se reinicia con un nodo conectado por BLE, BlueZ deja la conexión abierta:
+    el nodo no ve ninguna desconexión, no vuelve a anunciarse, y el servidor
+    nuevo escanea y no lo encuentra nunca (ensayo de E7, 03-12: 39 min mudo,
+    hasta un reset por USB). Por eso `run()` corta primero, por D-Bus, las
+    conexiones a nodos propios que hayan quedado abiertas
+    (`_cortar_conexiones_abiertas`).
+
 CUIDADO CON EL SCANNER
     bleak recomienda no escanear mientras se establece una conexión, así que
     el escaneo se detiene antes de conectar y se reactiva después. Como las
@@ -40,6 +49,26 @@ from codec import DataCodec
 from system import utc_epoch_now_us, database_dsn, log, BLEAdapterResolver
 from repository import DatabaseRepository
 from protocol_dispatch import handle_protocol, PROTOCOL_BLE, VALID_PROTOCOLS
+
+
+def conexiones_abiertas(objetos: dict, adapter: str, nombre: str) -> list[tuple[str, str]]:
+    """[(ruta D-Bus, MAC)] de los nodos propios que BlueZ tiene conectados en `adapter`.
+
+    `objetos` es la respuesta de org.freedesktop.DBus.ObjectManager.GetManagedObjects
+    de org.bluez: {ruta: {interfaz: {propiedad: Variant}}}. Se filtra por
+    adaptador y por nombre, para no cortar otros dispositivos de la Pi.
+    """
+    prefijo = f"/org/bluez/{adapter}/"
+    val = lambda props, k: getattr(props.get(k), "value", None)
+    out = []
+    for ruta, interfaces in objetos.items():
+        dev = interfaces.get("org.bluez.Device1")
+        if not dev or not ruta.startswith(prefijo) or not val(dev, "Connected"):
+            continue
+        if (val(dev, "Name") or val(dev, "Alias")) != nombre:
+            continue
+        out.append((ruta, val(dev, "Address")))
+    return out
 
 
 class DeviceDiscovery:
@@ -323,8 +352,42 @@ class DeviceDiscovery:
             except Exception as e:
                 log(f"No se pudo registrar la desconexión de {addr} en la base: {type(e).__name__}: {e}")
 
+    async def _cortar_conexiones_abiertas(self):
+        """Corta las conexiones BLE a nodos propios que quedaron abiertas (ver docstring del módulo).
+
+        Va por D-Bus contra BlueZ. Si algo falla solo se registra: el servidor
+        arranca igual, como antes.
+        """
+        try:
+            from dbus_fast import BusType, Message, MessageType
+            from dbus_fast.aio import MessageBus
+        except ImportError:
+            return                      # macOS (CoreBluetooth): no aplica
+        bus = None
+        try:
+            bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+            reply = await bus.call(Message(destination="org.bluez", path="/",
+                                           interface="org.freedesktop.DBus.ObjectManager",
+                                           member="GetManagedObjects"))
+            if reply.message_type == MessageType.ERROR:
+                log(f"[BLE] No se pudieron listar los dispositivos de BlueZ: {reply.body}")
+                return
+            for ruta, mac in conexiones_abiertas(reply.body[0], self.ble_adapter, self.name_target):
+                r = await bus.call(Message(destination="org.bluez", path=ruta,
+                                           interface="org.bluez.Device1", member="Disconnect"))
+                if r.message_type == MessageType.ERROR:
+                    log(f"[BLE] {mac}: no se pudo cortar la conexión abierta: {r.body}")
+                else:
+                    log(f"[BLE] {mac}: conexión abierta de antes del arranque, cortada para que vuelva a anunciarse")
+        except Exception as e:
+            log(f"[BLE] No se pudieron revisar las conexiones abiertas: {type(e).__name__}: {e}")
+        finally:
+            if bus is not None:
+                bus.disconnect()
+
     async def run(self):
         """Inicia el escaneo BLE y reinicia periódicamente el adaptador."""
+        await self._cortar_conexiones_abiertas()
         asyncio.create_task(self.connection_worker())
         self.scanner = BleakScanner(self.on_connect, adapter=self.ble_adapter)
         async with self.scanner_lock:

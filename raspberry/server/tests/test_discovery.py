@@ -97,5 +97,38 @@ class ScannerErrorTests(unittest.IsolatedAsyncioTestCase):
                              "el segundo device no se atendió")
 
 
+class _V:
+    """Lo mínimo de un Variant de dbus_fast: `.value`."""
+    def __init__(self, value):
+        self.value = value
+
+
+def _dev(addr, connected, name="ESP_NEBULAEDGE"):
+    return {"org.bluez.Device1": {"Address": _V(addr), "Connected": _V(connected), "Name": _V(name)}}
+
+
+class ConexionesAbiertasTests(unittest.TestCase):
+    """Conexiones BLE que BlueZ deja abiertas al reiniciar el servidor (ensayo de E7, 03-12)."""
+
+    def test_solo_nodos_propios_conectados_en_el_adaptador(self):
+        objetos = {
+            "/org/bluez/hci0": {"org.bluez.Adapter1": {}},
+            "/org/bluez/hci0/dev_AA": _dev("AA", True),                     # propio y conectado: se corta
+            "/org/bluez/hci0/dev_BB": _dev("BB", False),                    # propio, no conectado
+            "/org/bluez/hci0/dev_CC": _dev("CC", True, name="Parlante"),    # otro dispositivo de la Pi
+            "/org/bluez/hci1/dev_DD": _dev("DD", True),                     # otro adaptador
+        }
+        self.assertEqual(discovery.conexiones_abiertas(objetos, "hci0", "ESP_NEBULAEDGE"),
+                         [("/org/bluez/hci0/dev_AA", "AA")])
+
+    def test_usa_alias_si_no_hay_nombre(self):
+        dev = {"org.bluez.Device1": {"Address": _V("EE"), "Connected": _V(True), "Alias": _V("ESP_NEBULAEDGE")}}
+        self.assertEqual(discovery.conexiones_abiertas({"/org/bluez/hci0/dev_EE": dev}, "hci0", "ESP_NEBULAEDGE"),
+                         [("/org/bluez/hci0/dev_EE", "EE")])
+
+    def test_sin_dispositivos(self):
+        self.assertEqual(discovery.conexiones_abiertas({}, "hci0", "ESP_NEBULAEDGE"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
