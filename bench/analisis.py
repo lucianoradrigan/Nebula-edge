@@ -53,6 +53,27 @@ En las corridas con deep sleep, por placa, sobre el régimen:
   despierto_s mediana de primer -> último paquete de cada ciclo, s: el tiempo
               despierto CON datos; no incluye arranque, conexión ni el cierre
   arranque_s  ciclo_s - sleep - despierto_s: arranque, conexión y cierre
+  deriva_ms   salto del reloj de la placa en cada sueño, contra la hora del
+              servidor (Pi con NTP): latencia cruda (time_server - time_sent)
+              mínima de los primeros DERIVA_BORDE paquetes de un ciclo menos la
+              mínima de los últimos DERIVA_BORDE del ciclo anterior, ms;
+              mediana entre sueños y entre placas. Positivo = la placa se
+              atrasa, como en mediciones/deriva (salto = c + k·T). time_sent
+              se marca al enviar, así que la cola de la ventana no entra. El
+              mínimo de 3 y no el primer paquete solo: el primero tras
+              conectar llega ~40 ms más lento en TCP y MQTT (E1 rep 1 del
+              01-12: 107 ms con 1 paquete, 68 con 3 y 67 con 5). La resincronización de hora del servidor (cada
+              300 s) cae dentro de un ciclo despierto, no entre el último y
+              el primero, y si alguna vez cae entre ellos ese salto sale con
+              el signo contrario: la mediana lo descarta
+Criterio de Cambio (cambios.csv y criterio_cambio.csv/.txt): una fila por
+placa y por cambio de config (corrida con versión nueva): pausa_s,
+perdidos, reinicio y t_total_s, con el sleep de la corrida. criterio_cambio
+junta todos los cambios por bloque (prefijo de la corrida: E5, E10, E1...) y
+por sueño (sin = sleep 0, con = sleep > 0): cambios, reinicios, pausa mediana
+y p95, % de pausas < PAUSA_CRITERIO_S y si cumple (sin sueño: 0 reinicios y
+p95 < 15 s). Con --reps junta los cambios de todas las repeticiones: el
+criterio es sobre el 95 % de los cambios, no sobre la mediana por corrida.
 Recursos del servidor (salud.log, una muestra por minuto), sobre el régimen:
   pi_cpu_med/max    CPU de la Pi entera, % (100 = los 4 núcleos), mediana y máximo
   nucleo_max        el núcleo más cargado en el peor minuto, % (un proceso de
@@ -367,27 +388,39 @@ def recuperacion(run, data, devs):
     return out
 
 
+DERIVA_BORDE = 3    # paquetes por borde de ciclo para la deriva (ver docstring)
+
+
 def ciclos_sueno(rows, t0, t1, ver_min, sleep_s):
-    """ciclos, ciclo y despierto de una placa con deep sleep (ver docstring)."""
-    ts = [r[0] for r in rows if t0 <= r[0] < t1 and r[3] >= ver_min]
+    """ciclos, ciclo, despierto y deriva de una placa con deep sleep (ver docstring)."""
+    reg = [r for r in rows if t0 <= r[0] < t1 and r[3] >= ver_min]
+    ts = [r[0] for r in reg]
     if len(ts) < 2 or sleep_s <= 0:
         return None
     umbral = max(sleep_s / 2, 3)
-    ciclos, cur = [], [ts[0]]
-    for a, b in zip(ts, ts[1:]):
-        if b - a > umbral:
-            ciclos.append(cur)
+    filas_c, cur = [], [reg[0]]
+    for ra, rb in zip(reg, reg[1:]):
+        if rb[0] - ra[0] > umbral:
+            filas_c.append(cur)
             cur = []
-        cur.append(b)
-    ciclos.append(cur)
+        cur.append(rb)
+    filas_c.append(cur)
+    ciclos = [[r[0] for r in c] for c in filas_c]
+    lat = lambda rs: min(((r[0] - r[1]) * 1000 for r in rs if r[1]), default=None)
+    saltos = []
+    for ca, cb in zip(filas_c, filas_c[1:]):
+        la, lb = lat(ca[-DERIVA_BORDE:]), lat(cb[:DERIVA_BORDE])
+        if la is not None and lb is not None:
+            saltos.append(lb - la)
+    deriva = med(saltos)
     # El primero y el último pueden estar cortados por los bordes del régimen.
     completos = ciclos[1:-1]
     if not completos:
-        return None
+        return dict(ciclos=0, ciclo=None, despierto=None, deriva=deriva) if saltos else None
     inicios = [c[0] for c in completos]
     return dict(ciclos=len(completos),
                 ciclo=med([b - a for a, b in zip(inicios, inicios[1:])]),
-                despierto=med([c[-1] - c[0] for c in completos]))
+                despierto=med([c[-1] - c[0] for c in completos]), deriva=deriva)
 
 
 def memoria(d):
@@ -462,7 +495,7 @@ COLS = ["corrida", "proto", "sleep", "window", "interval", "n_config", "n_placas
         "lat_med_ms", "lat_p95_ms", "jit_media_ms", "jit_p95_ms", "tasa_pkt_s",
         "transicion_s", "rssi_dbm", "tx_retries", "t_push_s", "t_ack_s", "t_reapertura_s", "t_total_s",
         "pausa_nodo_s", "perdidos_cambio", "reinicios_cambio", "recup_med_s", "recup_max_s",
-        "sin_recuperar", "hueco_max_s", "ciclos", "ciclo_s", "despierto_s", "arranque_s"]
+        "sin_recuperar", "hueco_max_s", "ciclos", "ciclo_s", "despierto_s", "arranque_s", "deriva_ms"]
 RECURSOS = ["pi_cpu_med", "pi_cpu_max", "nucleo_max", "srv_cpu_med", "srv_cpu_max", "db_cpu_med",
             "mqtt_cpu_med", "srv_rss_max_mb", "db_rss_max_mb", "mem_pi_max_mb", "temp_max", "freno"]
 ENERGIA = ["ma_prom", "potencia_w", "mj_por_paquete", "horas_lipo"]
@@ -477,7 +510,7 @@ def analizar_bloque(d):
     slog = leer_server_log(os.path.join(ex, "server.log.gz"))
     salud = leer_salud(os.path.join(d, "salud.log"))
     lecturas = leer_energia(os.path.join(d, "energia.csv"))
-    filas = []
+    filas, cambios = [], []
     for run in runs:
         t0 = run["regimen"] or run["start"] + MARGEN_S
         t1 = run["end"]
@@ -527,6 +560,11 @@ def analizar_bloque(d):
                     c = ciclos_sueno(data[dev], t0, t1, run["versions"].get(dev, (0, 0))[0], sl)
                     if c:
                         cic[dev] = c
+            if nombre == "D1":
+                for dev, n in nodo.items():
+                    cambios.append(dict(corrida=run["name"], placa=dev, sleep=sl, pausa_s=n["pausa"],
+                                        perdidos=n["perdidos"], reinicio=n["reinicio"],
+                                        t_total_s=cambio.get(dev, {}).get("t_total")))
             cc = lambda k: [c[k] for c in cic.values() if c[k] is not None]
             rc = recursos(salud, t0, t1)
             filas.append(dict(
@@ -551,10 +589,39 @@ def analizar_bloque(d):
                 despierto_s=med(cc("despierto")),
                 arranque_s=(med(cc("ciclo")) - sl - med(cc("despierto")))
                 if cc("ciclo") and cc("despierto") else None,
+                deriva_ms=med(cc("deriva")),
                 **{k: rc.get(k) for k in RECURSOS},
                 **{k: en.get(k) for k in ENERGIA}))
     escribir(d, filas)
+    if cambios:
+        escribir(d, cambios, "cambios")
+        criterio_cambio(d, cambios)
     memoria(d)
+    return filas
+
+
+PAUSA_CRITERIO_S = 15
+
+
+def criterio_cambio(d, cambios):
+    """criterio_cambio.csv/.txt: los cambios por bloque y sueño, contra el criterio (ver docstring)."""
+    grupos = collections.defaultdict(list)
+    for c in cambios:
+        bloque = c["corrida"].split("_")[0]
+        grupos[(bloque, "con" if float(c["sleep"] or 0) > 0 else "sin")].append(c)
+    filas = []
+    for (bloque, sueno), cs in sorted(grupos.items()):
+        pausas = [float(c["pausa_s"]) for c in cs if c["pausa_s"] not in (None, "")]
+        rein = sum(int(c["reinicio"] or 0) for c in cs)
+        p = p95(pausas)
+        filas.append(dict(bloque=bloque, sueno=sueno, cambios=len(cs), reinicios=rein,
+                          pausa_med_s=med(pausas), pausa_p95_s=p,
+                          pct_bajo_15s=round(100 * sum(x < PAUSA_CRITERIO_S for x in pausas) / len(pausas), 1)
+                          if pausas else None,
+                          perdidos_total=sum(int(c["perdidos"] or 0) for c in cs),
+                          cumple=("si" if rein == 0 and p is not None and p < PAUSA_CRITERIO_S else "no")
+                          if sueno == "sin" else ""))
+    escribir(d, filas, "criterio_cambio")
     return filas
 
 
@@ -580,7 +647,7 @@ def escribir(d, filas, nombre="resumen"):
 NUM = ["recibidos", "perdidos", "perdida_pct", "lat_med_ms", "lat_p95_ms", "jit_media_ms", "jit_p95_ms",
        "tasa_pkt_s", "transicion_s", "rssi_dbm", "t_push_s", "t_ack_s", "t_reapertura_s", "t_total_s",
        "pausa_nodo_s", "perdidos_cambio", "recup_med_s", "recup_max_s", "hueco_max_s",
-       "ciclo_s", "despierto_s", "arranque_s",
+       "ciclo_s", "despierto_s", "arranque_s", "deriva_ms",
        "pi_cpu_med", "pi_cpu_max", "nucleo_max", "srv_cpu_med", "srv_cpu_max", "db_cpu_med",
        "srv_rss_max_mb", "temp_max", "ma_prom", "potencia_w", "mj_por_paquete", "horas_lipo"]
 
@@ -606,6 +673,13 @@ def entre_repeticiones(dirs):
         filas.append(fila)
     salida = os.path.commonpath([os.path.abspath(d) for d in dirs])
     escribir(salida, filas, "resumen_repeticiones")
+    cambios = []
+    for d in dirs:
+        path = os.path.join(d, "cambios.csv")
+        if os.path.exists(path):
+            cambios += list(csv.DictReader(open(path, encoding="utf-8")))
+    if cambios:
+        criterio_cambio(salida, cambios)
 
 
 if __name__ == "__main__":
