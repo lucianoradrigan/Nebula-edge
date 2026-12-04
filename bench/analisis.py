@@ -81,7 +81,14 @@ con los reportes "MEM [..] libre= mayor= minimo=" (cada 60 s en régimen):
 muestras, libre mínima, mediana y final, bloque mayor mínimo, mínimo histórico
 (minimo) y pendiente de "libre" en B/h por mínimos cuadrados. La memoria libre
 depende del protocolo activo: la pendiente solo dice algo sobre fugas en un
-bloque con el mismo protocolo todo el tiempo (estabilidad, E10).
+bloque con el mismo protocolo todo el tiempo.
+Fuga por cambio (memoria_cambios.csv/.txt): el firmware deja un reporte MEM
+con la etiqueta del protocolo cada vez que lo activa (main.c, tras levantar
+radios y cliente). Por serie y protocolo: activaciones, libre en la primera y
+en la última, y pendiente de "libre" por activación (B por vuelta, mínimos
+cuadrados). Comparar el mismo protocolo descuenta que cada uno use distinto
+heap: en estabilidad (E10, un cambio cada 30 min durante 24 h) cada placa
+activa cada protocolo 12 veces, y una pendiente negativa sostenida es fuga.
 Las corridas sin régimen (los pasos de E5, de 3 min) salen igual, con
 recibidos en 0 y solo las métricas del cambio.
 """
@@ -418,6 +425,34 @@ def memoria(d):
                           pendiente_B_h=round(pend, 1) if pend is not None else None))
     if filas:
         escribir(d, filas, "memoria")
+        memoria_cambios(d, pat)
+    return filas
+
+
+def memoria_cambios(d, pat):
+    """memoria_cambios.csv/.txt: heap libre por activación de cada protocolo (ver docstring)."""
+    fijas = {"regimen", "arranque", "BLE arriba"}
+    filas = []
+    for nombre in sorted(os.listdir(d)):
+        if not (nombre.startswith("serie_") and nombre.endswith(".log")):
+            continue
+        por_tag = collections.defaultdict(list)
+        for line in open(os.path.join(d, nombre), encoding="utf-8", errors="replace"):
+            m = pat.match(line)
+            if m and m[4] not in fijas:
+                por_tag[m[4]].append(int(m[5]))
+        for tag, libre in sorted(por_tag.items()):
+            pend = None
+            if len(libre) >= 3:
+                xm, ym = (len(libre) - 1) / 2, st.mean(libre)
+                pend = sum((x - xm) * (y - ym) for x, y in enumerate(libre)) / \
+                    sum((x - xm) ** 2 for x in range(len(libre)))
+            filas.append(dict(serie=nombre[6:-4], protocolo=tag, activaciones=len(libre),
+                              libre_primera_B=libre[0], libre_ultima_B=libre[-1],
+                              libre_min_B=min(libre),
+                              pendiente_B_por_activacion=round(pend, 1) if pend is not None else None))
+    if filas:
+        escribir(d, filas, "memoria_cambios")
     return filas
 
 

@@ -286,20 +286,33 @@ bloque_energia() {
   done
   run "EN_sueno_r$REP" 1 1500 10 1 20 "$P"; energia_marca "EN_sueno_r$REP"
 }
-bloque_E10() {     # 24 h sin cambios: mezcla fija de protocolos
-  log "INICIO E10_r$REP proto=mix sleep=0 window=20 interval=1 n=$NTOT regimen_min=1440"
-  local i=0 m
-  for m in $ORDEN; do
-    i=$((i + 1))
-    case $((i % 6)) in
-      1|2) cfg 1 0 20 1 "$m" ;;   # UDP
-      3|4) cfg 2 0 20 1 "$m" ;;   # TCP
-      5)   cfg 0 0 20 1 "$m" ;;   # MQTT
-      0)   cfg 3 0 20 1 "$m" ;;   # BLE
-    esac
+# Estabilidad: 24 h con un cambio de protocolo cada 30 min (48 pasos). Lo
+# nuevo del trabajo es el cambio, que desarma y rearma las pilas de red: una
+# fuga por cambio solo aparece repitiéndolo muchas veces. Núcleo IM-V2 y no
+# todas: rotando con desfase por placa hay a lo más 2 por protocolo (≤ 5 por
+# WiFi con 6 placas), bajo el tope de 8 del AP. La placa j usa el protocolo
+# ROT[(i + j) % 4] en el paso i, así que cada una recorre UDP→TCP→MQTT→BLE→UDP
+# 12 veces. Cada paso es una corrida (margen y régimen), con métricas de
+# cambio y de flujo; la fuga sale de memoria_cambios.csv (análisis).
+ESTAB_PASOS=48; ESTAB_MIN=30
+bloque_E10() {
+  local ROT=(1 2 0 3) i j m p macs
+  local placas=($IMV2)
+  for i in $(seq 1 $ESTAB_PASOS); do
+    log "INICIO E10_paso${i}_r$REP proto=rot sleep=0 window=20 interval=1 n=${#placas[@]} regimen_min=$((ESTAB_MIN - M))"
+    for p in 0 1 2 3; do
+      macs=""
+      for j in "${!placas[@]}"; do
+        [ "${ROT[$(( (i + j) % 4 ))]}" = "${ROT[$p]}" ] && macs="$macs ${placas[$j]}"
+      done
+      [ -n "$macs" ] && cfg "${ROT[$p]}" 0 20 1 $macs
+    done
+    sleep $(( M * 60 ))
+    log "REGIMEN E10_paso${i}_r$REP"
+    sleep $(( (ESTAB_MIN - M) * 60 ))
+    cuantas_mandan
+    log "FIN E10_paso${i}_r$REP"
   done
-  for h in $(seq 1 24); do sleep 3600; cuantas_mandan; done
-  log "FIN E10_r$REP"
 }
 
 # El reloj de la Pi tiene que estar sincronizado por NTP antes de medir: la
