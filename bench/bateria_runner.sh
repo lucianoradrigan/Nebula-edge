@@ -55,6 +55,13 @@ cuantas() { echo "$@" | wc -w | tr -d ' '; }
 # genéricas. Así N <= 6 son siempre IM-V2 con sensores.
 ORDEN="$IMV2 $GENERICAS"
 NTOT=$(cuantas $ORDEN)
+# Núcleo: las pruebas que miden el sistema y no la saturación (Transporte,
+# Cambio, Fallas, Estabilidad) corren con NUCLEO y estacionan el resto; si no,
+# con 16 placas por WiFi la mitad se quedaría sin cupo en el AP (tope de 8).
+NUCLEO=${NUCLEO:-$IMV2}
+NNUC=$(cuantas $NUCLEO)
+fuera_del_nucleo() { local m; for m in $ORDEN; do [[ " $NUCLEO " == *" $m "* ]] || printf '%s ' "$m"; done; }
+FUERA=$(fuera_del_nucleo)
 
 # Una corrida: config a las placas activas, margen y régimen.
 run() {        # NOMBRE PROTO SLEEP WINDOW INTERVAL MINUTOS MAC...
@@ -150,8 +157,8 @@ ap_caido() {   # SEGUNDOS: baja el AP y lo vuelve a subir
 }
 evento() {     # NOMBRE PROTO MINUTO_DEL_EVENTO MINUTOS_TOTALES COMANDO
   local name=$1 proto=$2 at=$3 tot=$4 cmd=$5
-  log "INICIO $name proto=$proto sleep=0 window=20 interval=1 n=$NTOT regimen_min=$tot"
-  cfg "$proto" 0 20 1 $ORDEN
+  log "INICIO $name proto=$proto sleep=0 window=20 interval=1 n=$NNUC regimen_min=$tot"
+  cfg "$proto" 0 20 1 $NUCLEO
   sleep $(( (M + at) * 60 ))
   log "EVENTO $name"; eval "$cmd"; log "EVENTO_FIN $name"
   sleep $(( (tot - at) * 60 ))
@@ -174,12 +181,12 @@ bloque_apmax() {   # tope de estaciones del AP: todas en UDP, 20 min, se mira ap
   for i in $(seq 1 20); do sleep 60; cuantas_mandan; done
   log "FIN apmax"
 }
-bloque_E1() {      # 6 IM-V2 · 4 protocolos × ds/cont · 30 min
-  estacionar $(( 8 * (M + 30) * 60 + 600 )) $GENERICAS
+bloque_E1() {      # núcleo · 4 protocolos × ds/cont · 30 min
+  estacionar $(( 8 * (M + 30) * 60 + 600 )) $FUERA
   for p in "1 udp" "2 tcp" "0 mqtt" "3 ble"; do
     set -- $p
-    run "E1_${2}_ds_r$REP"   "$1" 30 10 1 30 $IMV2
-    run "E1_${2}_cont_r$REP" "$1" 0 20 1 30 $IMV2
+    run "E1_${2}_ds_r$REP"   "$1" 30 10 1 30 $NUCLEO
+    run "E1_${2}_cont_r$REP" "$1" 0 20 1 30 $NUCLEO
   done
 }
 barrido_n() {      # PREFIJO PROTO SLEEP WINDOW: N de NTOT hacia abajo, 15 min por escalón
@@ -222,37 +229,41 @@ bloque_E5() {      # reconfiguración: recorre los 12 pares ordenados de UDP/TCP
   # Circuito que pasa una vez por cada par ordenado (de Bruijn sobre K4):
   # UDP TCP MQTT BLE UDP MQTT TCP BLE TCP UDP BLE MQTT UDP
   local seq="1 2 0 3 1 0 2 3 2 1 3 0 1" i=0 p
+  estacionar $(( 13 * 180 + 600 )) $FUERA
   for p in $seq; do
     i=$((i + 1))
-    log "INICIO E5_paso${i}_r$REP proto=$p sleep=0 window=20 interval=1 n=$NTOT regimen_min=0"
-    cfg "$p" 0 20 1 $ORDEN
+    log "INICIO E5_paso${i}_r$REP proto=$p sleep=0 window=20 interval=1 n=$NNUC regimen_min=0"
+    cfg "$p" 0 20 1 $NUCLEO
     sleep 180
     log "FIN E5_paso${i}_r$REP"
   done
 }
 bloque_E5b() {     # empuje proactivo (15 s sin paquetes): intervalo de 20 s, 6 cambios
-  run "E5b_base_r$REP" 1 0 20 20 3 $IMV2
+  estacionar $(( (M + 3) * 60 + 369 + 120 + 600 )) $FUERA
+  run "E5b_base_r$REP" 1 0 20 20 3 $NUCLEO
   for i in 1 2 3 4 5 6; do
     sleep $(( 37 + i * 7 ))      # desfasado respecto del intervalo de 20 s
     log "CAMBIO E5b_$i"
-    cfg 1 0 $(( 20 + i )) 20 $IMV2
+    cfg 1 0 $(( 20 + i )) 20 $NUCLEO
   done
   sleep 120
   log "FIN E5b_r$REP"
 }
 bloque_E6() {      # deep sleep: sleep {10,30,120} × ventana {2,10} × UDP/MQTT, ≥ 8 ciclos
   local s w p min
+  estacionar $(( 3 * 3600 )) $FUERA
   for p in "1 udp" "0 mqtt"; do
     set -- $p; local proto=$1 nom=$2
     for s in 10 30 120; do
       for w in 2 10; do
         min=$(( (8 * (s + w + 10) + 59) / 60 ))
-        run "E6_${nom}_s${s}_w${w}_r$REP" "$proto" "$s" "$w" 1 "$min" $IMV2
+        run "E6_${nom}_s${s}_w${w}_r$REP" "$proto" "$s" "$w" 1 "$min" $NUCLEO
       done
     done
   done
 }
-bloque_E7() {      # fallas, sin deep sleep, todas las placas
+bloque_E7() {      # fallas, sin deep sleep, núcleo (9 eventos, ~2 h 10 min)
+  estacionar $(( 9 * M * 60 + 97 * 60 + 900 )) $FUERA
   evento "E7_server_udp_r$REP"  1 5 10 "reiniciar server"
   evento "E7_server_tcp_r$REP"  2 5 10 "reiniciar server"
   evento "E7_server_mqtt_r$REP" 0 5 10 "reiniciar server"
@@ -288,7 +299,7 @@ bloque_energia() {
 }
 # Estabilidad: 24 h con un cambio de protocolo cada 30 min (48 pasos). Lo
 # nuevo del trabajo es el cambio, que desarma y rearma las pilas de red: una
-# fuga por cambio solo aparece repitiéndolo muchas veces. Núcleo IM-V2 y no
+# fuga por cambio solo aparece repitiéndolo muchas veces. Núcleo y no
 # todas: rotando con desfase por placa hay a lo más 2 por protocolo (≤ 5 por
 # WiFi con 6 placas), bajo el tope de 8 del AP. La placa j usa el protocolo
 # ROT[(i + j) % 4] en el paso i, así que cada una recorre UDP→TCP→MQTT→BLE→UDP
@@ -297,7 +308,8 @@ bloque_energia() {
 ESTAB_PASOS=48; ESTAB_MIN=30
 bloque_E10() {
   local ROT=(1 2 0 3) i j m p macs
-  local placas=($IMV2)
+  local placas=($NUCLEO)
+  estacionar $(( ESTAB_PASOS * ESTAB_MIN * 60 + 1800 )) $FUERA
   for i in $(seq 1 $ESTAB_PASOS); do
     log "INICIO E10_paso${i}_r$REP proto=rot sleep=0 window=20 interval=1 n=${#placas[@]} regimen_min=$((ESTAB_MIN - M))"
     for p in 0 1 2 3; do
@@ -336,7 +348,7 @@ if ! reloj_sincronizado; then
   touch "$D/done"
   exit 1
 fi
-log "BLOQUE $BLOQUE rep=$REP placas=$NTOT ($ORDEN) reloj=NTP"
+log "BLOQUE $BLOQUE rep=$REP placas=$NTOT ($ORDEN) nucleo=$NNUC reloj=NTP"
 salud &
 sampler_on
 loggers_on 200000
